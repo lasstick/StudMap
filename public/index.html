@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>StudMap — Карта студенческих мест</title>
+
+  <!-- MapLibre GL (библиотека карты) -->
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+
+  <!-- Supabase (база данных) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+  <!-- Шрифты -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat+Alternates:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: 'Montserrat Alternates', system-ui, sans-serif;
+      background: #0a0e1a;
+      color: #fff;
+      overflow-x: hidden;
+    }
+    button { font-family: inherit; cursor: pointer; border: none; background: none; color: inherit; }
+    input, textarea, select { font-family: inherit; }
+    a { color: inherit; text-decoration: none; }
+
+    /* ===== ЭКРАН ЗАГРУЗКИ ===== */
+    #loading-screen {
+      position: fixed; inset: 0; background: #0a0e1a;
+      display: flex; align-items: center; justify-content: center;
+      z-index: 9999; flex-direction: column; gap: 20px;
+    }
+    .spinner {
+      width: 50px; height: 50px; border: 4px solid #1e2436;
+      border-top-color: #DFFF00; border-radius: 50%;
+      animation: spin 1s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #loading-status { font-size: 14px; color: #9ca3af; text-align: center; }
+    #loading-error { color: #FF4757; display: none; text-align: center; padding: 20px; }
+
+    /* ===== ЭКРАНЫ ===== */
+    .screen { display: none; min-height: 100vh; }
+    .screen.active { display: block; }
+    .screen.auth-mode { display: flex; align-items: center; justify-content: center; }
+
+    /* ===== КАРТА ===== */
+    .map-screen { position: fixed; inset: 0; }
+    #map { width: 100%; height: 100vh; z-index: 1; }
+
+    /* Тулбар */
+    .map-toolbar {
+      position: fixed; top: 0; left: 0; right: 0; height: 60px;
+      background: rgba(20, 24, 36, 0.95); border-bottom: 1px solid #1e2436;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 20px; gap: 16px; z-index: 100; backdrop-filter: blur(10px);
+    }
+    .nav-brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; }
+    .nav-brand-icon {
+      width: 32px; height: 32px; background: #DFFF00; border-radius: 8px;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .nav-brand-icon svg { width: 18px; height: 18px; }
+
+    .map-actions { display: flex; gap: 10px; align-items: center; }
+    .map-points {
+      display: flex; align-items: center; gap: 6px; padding: 8px 12px;
+      background: #0f1320; border: 1px solid #1e2436; border-radius: 8px;
+      font-size: 13px; font-weight: 500;
+    }
+    .map-points span { color: #DFFF00; }
+    .map-btn {
+      width: 36px; height: 36px; background: #0f1320; border: 1px solid #1e2436;
+      border-radius: 8px; display: flex; align-items: center;
+      justify-content: center; transition: all 0.2s; position: relative;
+    }
+    .map-btn:hover { background: #1e2436; border-color: #DFFF00; }
+    .map-btn.active { background: #DFFF00; color: #0a0e1a; border-color: #DFFF00; }
+    .map-btn svg { width: 18px; height: 18px; }
+    .map-profile {
+      display: flex; align-items: center; gap: 8px; padding: 4px 12px 4px 4px;
+      background: #0f1320; border: 1px solid #1e2436; border-radius: 20px;
+      cursor: pointer; transition: border-color 0.2s;
+    }
+    .map-profile:hover { border-color: #DFFF00; }
+    .map-profile-avatar {
+      width: 28px; height: 28px; background: #DFFF00; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 700; font-size: 12px; color: #0a0e1a;
+    }
+    .map-profile-name { font-size: 13px; font-weight: 500; }
+
+    /* Контролы карты */
+    .maplibregl-ctrl-attrib {
+      background: rgba(10,14,26,0.85) !important;
+      color: #6b7280 !important; font-size: 10px; border-radius: 6px;
+    }
+    .maplibregl-ctrl-attrib a { color: #9ca3af !important; }
+    .maplibregl-ctrl-group {
+      background: #141824 !important; border: 1px solid #1e2436 !important;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.4) !important; border-radius: 8px !important;
+    }
+    .maplibregl-ctrl-group button { background: transparent !important; }
+    .maplibregl-ctrl-group button + button { border-top: 1px solid #1e2436 !important; }
+    .maplibregl-ctrl-group button span { filter: brightness(0) invert(0.8) !important; }
+
+    /* Маркеры */
+    .custom-marker {
+      width: 36px; height: 36px; background: #DFFF00;
+      border: 3px solid #0a0e1a; border-radius: 50%;
+      cursor: pointer; box-shadow: 0 4px 12px rgba(223, 255, 0, 0.4);
+      display: flex; align-items: center; justify-content: center;
+      transition: transform 0.2s ease; font-size: 16px;
+    }
+    .custom-marker:hover { transform: scale(1.15); }
+
+    /* Панель места */
+    .place-panel {
+      position: fixed; top: 76px; right: 20px; width: 360px;
+      max-height: calc(100vh - 96px); background: rgba(20, 24, 36, 0.98);
+      border: 1px solid #1e2436; border-radius: 16px; overflow: hidden;
+      z-index: 50; box-shadow: 0 10px 40px rgba(0,0,0,0.5); backdrop-filter: blur(10px);
+      display: none;
+    }
+    .place-panel.active { display: block; animation: slideIn 0.3s ease; }
+    @keyframes slideIn { from { opacity: 0; transform: translateX(20px); } to { opacity: 1; transform: translateX(0); } }
+    .place-panel-header { padding: 16px; border-bottom: 1px solid #1e2436; }
+    .place-panel-name { font-size: 18px; font-weight: 700; margin-bottom: 6px; }
+    .place-panel-meta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #9ca3af; }
+    .place-panel-rating { color: #DFFF00; font-weight: 600; }
+    .place-panel-body { padding: 16px; max-height: calc(100vh - 220px); overflow-y: auto; }
+    .place-panel-address { font-size: 13px; color: #9ca3af; margin-bottom: 12px; }
+    .place-panel-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 16px; }
+    .place-tag {
+      padding: 4px 10px; background: #0f1320; border: 1px solid #1e2436;
+      border-radius: 12px; font-size: 11px; color: #9ca3af;
+    }
+    .place-panel-actions { display: flex; gap: 8px; margin-bottom: 20px; }
+    .btn-primary {
+      flex: 1; padding: 10px; background: #DFFF00; color: #0a0e1a;
+      border-radius: 8px; font-size: 13px; font-weight: 600; border: none; cursor: pointer;
+    }
+    .btn-primary:hover { background: #e8ff33; }
+    .btn-fav {
+      width: 40px; background: #0f1320; border: 1px solid #1e2436; border-radius: 10px;
+      display: flex; align-items: center; justify-content: center; transition: all 0.2s;
+    }
+    .btn-fav:hover { border-color: #FF4757; }
+    .btn-fav.active { background: #FF4757; border-color: #FF4757; }
+    .btn-fav svg { width: 18px; height: 18px; }
+
+    /* Отзывы */
+    .reviews-section { margin-top: 20px; }
+    .reviews-header {
+      display: flex; justify-content: space-between; align-items: center;
+      margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid #1e2436;
+    }
+    .reviews-title { font-size: 14px; font-weight: 600; }
+    .reviews-count { font-size: 12px; color: #6b7280; }
+    .btn-add-review {
+      padding: 8px 12px; background: #DFFF00; color: #0a0e1a;
+      border-radius: 8px; font-size: 12px; font-weight: 600; border: none; cursor: pointer;
+    }
+    .review-item {
+      padding: 12px; background: #0f1320; border: 1px solid #1e2436;
+      border-radius: 10px; margin-bottom: 10px;
+    }
+    .review-header { display: flex; justify-content: space-between; margin-bottom: 6px; }
+    .review-author { font-size: 13px; font-weight: 600; }
+    .review-date { font-size: 11px; color: #6b7280; }
+    .review-stars { display: flex; gap: 2px; margin-bottom: 6px; }
+    .review-stars .filled { color: #DFFF00; }
+    .review-stars .empty { color: #1e2436; }
+    .review-text { font-size: 13px; color: #9ca3af; line-height: 1.5; }
+    .no-reviews { text-align: center; padding: 20px; color: #6b7280; font-size: 13px; }
+
+    /* Toast */
+    .toast {
+      position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(100px);
+      background: #141824; border: 1px solid #DFFF00; border-radius: 10px;
+      padding: 12px 20px; font-size: 14px; font-weight: 500; z-index: 300;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.5); transition: transform 0.3s ease;
+    }
+    .toast.show { transform: translateX(-50%) translateY(0); }
+
+    /* Статус подключения */
+    .db-status {
+      position: fixed; bottom: 20px; left: 20px;
+      padding: 8px 16px; border-radius: 8px; font-size: 12px;
+      z-index: 200; backdrop-filter: blur(10px);
+    }
+    .db-status.connected { background: rgba(46,213,115,0.2); border: 1px solid #2ED573; color: #2ED573; }
+    .db-status.disconnected { background: rgba(255,71,87,0.2); border: 1px solid #FF4757; color: #FF4757; }
+  </style>
+</head>
+<body>
+
+  <!-- Экран загрузки -->
+  <div id="loading-screen">
+    <div class="spinner"></div>
+    <div id="loading-status">Загрузка StudMap...</div>
+    <div id="loading-error">
+      <p>❌ Не удалось загрузить библиотеку карты</p>
+      <p style="margin-top:8px;font-size:12px;color:#6b7280;">Проверьте подключение к интернету и обновите страницу</p>
+    </div>
+  </div>
+
+  <!-- Карта -->
+  <section id="screen-map" class="screen map-screen">
+    <div class="map-toolbar">
+      <div class="nav-brand">
+        <div class="nav-brand-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#0a0e1a" stroke-width="2.5">
+            <path d="M22 10v6M2 10l10-5 10 5-10 5z"/>
+          </svg>
+        </div>
+        <span>StudMap</span>
+      </div>
+      <div class="map-actions">
+        <div class="map-points">⚡ <span id="map-points-value">0</span> баллов</div>
+        <div class="map-profile" id="btn-profile">
+          <div class="map-profile-avatar" id="map-avatar">С</div>
+          <span class="map-profile-name" id="map-name">Студент</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="map"></div>
+
+    <div class="place-panel" id="place-panel">
+      <div class="place-panel-header">
+        <div class="place-panel-name" id="place-name">Название места</div>
+        <div class="place-panel-meta">
+          <span class="place-panel-rating">★ <span id="place-rating">5.0</span></span>
+          <span>·</span>
+          <span id="place-reviews">0 отзывов</span>
+        </div>
+      </div>
+      <div class="place-panel-body">
+        <div class="place-panel-address" id="place-address">Адрес не указан</div>
+        <div class="place-panel-tags" id="place-tags"></div>
+        <div class="place-panel-actions">
+          <button class="btn-primary" id="btn-route">🧭 Маршрут</button>
+          <button class="btn-fav" id="btn-fav-place">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/>
+            </svg>
+          </button>
+        </div>
+        <div class="reviews-section">
+          <div class="reviews-header">
+            <div>
+              <div class="reviews-title">Отзывы студентов</div>
+              <div class="reviews-count" id="reviews-count">0 отзывов</div>
+            </div>
+          </div>
+          <div id="reviews-list"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Статус подключения к БД -->
+    <div class="db-status disconnected" id="db-status">⏳ Подключение к БД...</div>
+  </section>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    // ============================================
+    // КОНФИГУРАЦИЯ SUPABASE
+    // Замени на свои значения из Supabase Dashboard!
+    // ============================================
+    const SUPABASE_URL = 'https://YOUR_PROJECT_ID.supabase.co';
+    const SUPABASE_KEY = 'YOUR_ANON_KEY';
+
+    // ============================================
+    // ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ
+    // ============================================
+    let map = null;
+    let markers = [];
+    let currentPlace = null;
+    let supabaseClient = null;
+    let isSupabaseConnected = false;
+
+    // Демо-данные (используются если Supabase не подключен)
+    const DEMO_PLACES = [
+      { id: 1001, name: 'Научная библиотека БФУ', address: 'ул. Чернышевского, 2, Калининград', category: 'study', tags: ['Тихо', 'Wi-Fi', 'Розетки'], latitude: 54.7110, longitude: 20.5130 },
+      { id: 1002, name: 'Кофейня «Кофеин»', address: 'Ленинский пр-т, 26, Калининград', category: 'food', tags: ['Wi-Fi', 'Розетки', 'Скидка 10%'], latitude: 54.7009, longitude: 20.5132 },
+      { id: 1003, name: 'Остров Канта (Кампус)', address: 'Остров Октябрьский, Калининград', category: 'study', tags: ['Тихо', 'Wi-Fi', 'Вид на собор'], latitude: 54.7055, longitude: 20.5105 },
+      { id: 1004, name: 'Точка кипения', address: 'ул. Канта, 3, Калининград', category: 'wifi', tags: ['Wi-Fi', 'Розетки', 'Скидка студентам'], latitude: 54.7205, longitude: 20.4995 },
+      { id: 1005, name: 'Столовая КГТУ', address: 'Советский пр-т, 1, Калининград', category: 'food', tags: ['Скидка студентам', 'Быстро'], latitude: 54.7150, longitude: 20.5050 }
+    ];
+
+    // ============================================
+    // УТИЛИТЫ
+    // ============================================
+    const $ = id => document.getElementById(id);
+
+    function showToast(msg) {
+      const t = $('toast');
+      if (!t) return;
+      t.textContent = msg;
+      t.classList.add('show');
+      clearTimeout(t._timer);
+      t._timer = setTimeout(() => t.classList.remove('show'), 2500);
+    }
+
+    function updateDbStatus(connected, text) {
+      const el = $('db-status');
+      if (!el) return;
+      el.className = 'db-status ' + (connected ? 'connected' : 'disconnected');
+      el.textContent = text;
+    }
+
+    // ============================================
+    // ПОДКЛЮЧЕНИЕ К SUPABASE
+    // ============================================
+    async function initSupabase() {
+      // Проверяем что ключи настроены
+      if (SUPABASE_URL === 'https://YOUR_PROJECT_ID.supabase.co' || SUPABASE_KEY === 'YOUR_ANON_KEY') {
+        console.log('⚠️ Supabase не настроен. Используем демо-данные.');
+        updateDbStatus(false, '⚠️ Демо-режим (настрой Supabase)');
+        isSupabaseConnected = false;
+        return;
+      }
+
+      try {
+        supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+        // Проверяем подключение
+        const { data, error } = await supabaseClient.from('places').select('id').limit(1);
+
+        if (error) {
+          console.error('❌ Ошибка подключения:', error);
+          updateDbStatus(false, '❌ Ошибка БД');
+          isSupabaseConnected = false;
+          return;
+        }
+
+        console.log('✅ Supabase подключен!');
+        updateDbStatus(true, '✅ БД подключена');
+        isSupabaseConnected = true;
+      } catch (err) {
+        console.error('❌ Критическая ошибка:', err);
+        updateDbStatus(false, '❌ Ошибка подключения');
+        isSupabaseConnected = false;
+      }
+    }
+
+    // ============================================
+    // ЗАГРУЗКА МЕСТ ИЗ БД
+    // ============================================
+    async function loadPlaces() {
+      if (!isSupabaseConnected) {
+        console.log('📦 Используем демо-данные');
+        return DEMO_PLACES;
+      }
+
+      try {
+        const { data, error } = await supabaseClient
+          .from('places')
+          .select('*')
+          .eq('status', 'approved')
+          .order('id');
+
+        if (error) {
+          console.error('❌ Ошибка загрузки мест:', error);
+          return DEMO_PLACES;
+        }
+
+        console.log('✅ Загружено мест:', data.length);
+        return data;
+      } catch (err) {
+        console.error('❌ Ошибка:', err);
+        return DEMO_PLACES;
+      }
+    }
+
+    // ============================================
+    // ИНИЦИАЛИЗАЦИЯ КАРТЫ
+    // ============================================
+    function initMap() {
+      if (typeof maplibregl === 'undefined') {
+        $('loading-status').style.display = 'none';
+        $('loading-error').style.display = 'block';
+        return;
+      }
+
+      $('loading-status').textContent = 'Инициализация карты...';
+
+      map = new maplibregl.Map({
+        container: 'map',
+        style: {
+          version: 8,
+          sources: {
+            'carto-dark': {
+              type: 'raster',
+              tiles: [
+                'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+                'https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+                'https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png'
+              ],
+              tileSize: 256,
+              attribution: '© <a href="https://carto.com/">CARTO</a> © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+            }
+          },
+          layers: [{ id: 'carto-dark-layer', type: 'raster', source: 'carto-dark' }]
+        },
+        center: [20.5111, 54.7203],
+        zoom: 13
+      });
+
+      map.addControl(new maplibregl.NavigationControl(), 'top-right');
+
+      map.on('load', async () => {
+        console.log('✅ Карта загружена');
+        $('loading-status').textContent = 'Загрузка мест...';
+
+        // Инициализируем Supabase
+        await initSupabase();
+
+        // Загружаем места
+        const places = await loadPlaces();
+
+        // Добавляем маркеры
+        addMarkers(places);
+
+        // Скрываем экран загрузки
+        setTimeout(() => {
+          $('loading-screen').style.display = 'none';
+          $('screen-map').classList.add('active');
+        }, 500);
+      });
+    }
+
+    // ============================================
+    // МАРКЕРЫ
+    // ============================================
+    function addMarkers(places) {
+      markers.forEach(m => m.remove());
+      markers = [];
+
+      places.forEach(place => {
+        const el = document.createElement('div');
+        el.className = 'custom-marker';
+        el.textContent = getCategoryEmoji(place.category);
+
+        el.addEventListener('click', () => {
+          openPlacePanel(place);
+        });
+
+        const marker = new maplibregl.Marker({ element: el })
+          .setLngLat([place.longitude, place.latitude])
+          .addTo(map);
+
+        markers.push(marker);
+      });
+
+      console.log('📍 Добавлено маркеров:', places.length);
+    }
+
+    function getCategoryEmoji(category) {
+      const emojis = { food: '🍽️', study: '📚', wifi: '📶', other: '📍' };
+      return emojis[category] || '📍';
+    }
+
+    // ============================================
+    // ПАНЕЛЬ МЕСТА
+    // ============================================
+    function openPlacePanel(place) {
+      currentPlace = place;
+
+      $('place-name').textContent = place.name;
+      $('place-address').textContent = place.address || 'Адрес не указан';
+      $('place-rating').textContent = '5.0';
+      $('place-reviews').textContent = '0 отзывов';
+      $('reviews-count').textContent = '0 отзывов';
+
+      const tagsEl = $('place-tags');
+      tagsEl.innerHTML = '';
+      (place.tags || []).forEach(tag => {
+        const s = document.createElement('span');
+        s.className = 'place-tag';
+        s.textContent = tag;
+        tagsEl.appendChild(s);
+      });
+
+      $('reviews-list').innerHTML = '<div class="no-reviews">Пока нет отзывов. Будь первым!</div>';
+
+      $('place-panel').classList.add('active');
+      map.flyTo({ center: [place.longitude, place.latitude], zoom: 15, duration: 800 });
+    }
+
+    // Маршрут
+    $('btn-route').addEventListener('click', () => {
+      if (!currentPlace) return;
+      const lat = currentPlace.latitude;
+      const lng = currentPlace.longitude;
+      window.open('https://yandex.ru/maps/?rtext=~' + lat + ',' + lng + '&rtt=auto', '_blank');
+    });
+
+    // ============================================
+    // ЗАПУСК
+    // ============================================
+    window.addEventListener('load', () => {
+      setTimeout(initMap, 300);
+    });
+  </script>
+</body>
+</html>

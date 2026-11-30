@@ -1,516 +1,928 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>StudMap — Карта студенческих мест</title>
-
-  <!-- MapLibre GL (библиотека карты) -->
-  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
-  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-
-  <!-- Supabase (база данных) -->
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-
-  <!-- Шрифты -->
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StudMap — Всё, что нужно студенту, на одной карте</title>
+  <meta name="description" content="StudMap — карта студенческих мест Калининграда: кофейни, библиотеки, скидки, Wi-Fi и розетки." />
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Montserrat+Alternates:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
   <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
-    body {
-      font-family: 'Montserrat Alternates', system-ui, sans-serif;
-      background: #0a0e1a;
-      color: #fff;
-      overflow-x: hidden;
-    }
-    button { font-family: inherit; cursor: pointer; border: none; background: none; color: inherit; }
-    input, textarea, select { font-family: inherit; }
-    a { color: inherit; text-decoration: none; }
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  font-family: 'Montserrat Alternates', system-ui, sans-serif;
+  background: #0a0e1a;
+  color: #fff;
+  overflow-x: hidden;
+}
+button { font-family: inherit; cursor: pointer; border: none; background: none; color: inherit; }
+input, textarea, select { font-family: inherit; }
+a { color: inherit; text-decoration: none; }
 
-    /* ===== ЭКРАН ЗАГРУЗКИ ===== */
-    #loading-screen {
-      position: fixed; inset: 0; background: #0a0e1a;
-      display: flex; align-items: center; justify-content: center;
-      z-index: 9999; flex-direction: column; gap: 20px;
-    }
-    .spinner {
-      width: 50px; height: 50px; border: 4px solid #1e2436;
-      border-top-color: #DFFF00; border-radius: 50%;
-      animation: spin 1s linear infinite;
-    }
-    @keyframes spin { to { transform: rotate(360deg); } }
-    #loading-status { font-size: 14px; color: #9ca3af; text-align: center; }
-    #loading-error { color: #FF4757; display: none; text-align: center; padding: 20px; }
+.screen { display: none; min-height: 100vh; }
+.screen.active { display: block; }
+.screen.auth-mode { display: flex; align-items: center; justify-content: center; }
 
-    /* ===== ЭКРАНЫ ===== */
-    .screen { display: none; min-height: 100vh; }
-    .screen.active { display: block; }
-    .screen.auth-mode { display: flex; align-items: center; justify-content: center; }
+/* ===== АВТОРИЗАЦИЯ ===== */
+.auth-bg {
+  position: fixed; inset: 0;
+  background: radial-gradient(circle at 20% 30%, rgba(223,255,0,0.08) 0%, transparent 50%),
+              radial-gradient(circle at 80% 70%, rgba(30,144,255,0.08) 0%, transparent 50%);
+  pointer-events: none;
+}
+.auth-card {
+  background: #141824; border: 1px solid #1e2436; border-radius: 20px;
+  padding: 40px 36px; width: 100%; max-width: 420px; position: relative; z-index: 1;
+  box-shadow: 0 20px 60px rgba(0,0,0,0.5); margin: 20px;
+}
+.auth-logo {
+  width: 56px; height: 56px; background: #DFFF00; border-radius: 14px;
+  display: flex; align-items: center; justify-content: center; margin: 0 auto 20px;
+}
+.auth-logo svg { width: 28px; height: 28px; }
+.auth-title { text-align: center; font-size: 24px; font-weight: 700; margin-bottom: 6px; color: #fff; }
+.auth-subtitle { text-align: center; font-size: 13px; color: #6b7280; margin-bottom: 28px; }
+.auth-note { font-size: 11px; color: #6b7280; margin-bottom: 16px; text-align: center; }
+.form-view { display: none; }
+.form-view.active { display: block; animation: fadeIn 0.3s ease; }
+@keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+.field { margin-bottom: 16px; }
+.field label { display: block; font-size: 13px; font-weight: 500; color: #9ca3af; margin-bottom: 6px; }
+.input-wrap { position: relative; display: flex; align-items: center; }
+.input-wrap input {
+  width: 100%; padding: 12px 40px; background: #0f1320;
+  border: 1px solid #1e2436; border-radius: 10px; color: #fff; font-size: 14px; outline: none;
+  transition: border-color 0.2s;
+}
+.input-wrap input:focus { border-color: #DFFF00; }
+.input-wrap input.error { border-color: #FF4757; }
+.input-wrap input::placeholder { color: #4b5563; }
+.input-icon { position: absolute; left: 12px; color: #6b7280; pointer-events: none; display: flex; }
+.input-icon svg { width: 18px; height: 18px; }
+.toggle-pass { position: absolute; right: 12px; color: #6b7280; padding: 4px; display: flex; }
+.toggle-pass:hover { color: #DFFF00; }
+.error-msg { color: #FF4757; font-size: 12px; margin-top: 4px; min-height: 16px; }
+.auth-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; font-size: 13px; }
+.remember { display: flex; align-items: center; gap: 6px; color: #9ca3af; cursor: pointer; }
+.remember input { accent-color: #DFFF00; }
+.forgot { color: #DFFF00; font-weight: 500; }
+.forgot:hover { text-decoration: underline; }
+.btn-primary {
+  width: 100%; padding: 14px; background: #DFFF00; color: #0a0e1a;
+  font-size: 15px; font-weight: 600; border-radius: 10px; transition: background 0.2s;
+  border: none; cursor: pointer;
+}
+.btn-primary:hover { background: #e8ff33; }
+.btn-primary.btn-wide { width: auto; }
+.btn-secondary {
+  padding: 14px 28px; background: #0f1320; border: 1px solid #1e2436;
+  border-radius: 10px; color: #fff; font-size: 15px; font-weight: 500;
+  transition: all 0.2s; cursor: pointer;
+}
+.btn-secondary:hover { background: #1e2436; border-color: #DFFF00; }
+.btn-secondary.btn-wide { width: auto; }
+.auth-switch { text-align: center; margin-top: 20px; font-size: 13px; color: #6b7280; }
+.auth-switch a { color: #DFFF00; font-weight: 500; cursor: pointer; }
+.auth-switch a:hover { text-decoration: underline; }
+.auth-footer { text-align: center; margin-top: 24px; font-size: 11px; color: #4b5563; }
 
-    /* ===== КАРТА ===== */
-    .map-screen { position: fixed; inset: 0; }
-    #map { width: 100%; height: 100vh; z-index: 1; }
+/* ===== НАВИГАЦИЯ ===== */
+.navbar {
+  position: fixed; top: 0; left: 0; right: 0; height: 60px;
+  background: rgba(20, 24, 36, 0.95); border-bottom: 1px solid #1e2436;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 20px; z-index: 100; backdrop-filter: blur(10px);
+}
+.nav-brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; color: #fff; }
+.nav-brand-icon {
+  width: 32px; height: 32px; background: #DFFF00; border-radius: 8px;
+  display: flex; align-items: center; justify-content: center;
+}
+.nav-brand-icon svg { width: 18px; height: 18px; }
+.nav-links { display: flex; gap: 20px; }
+.nav-link { font-size: 14px; color: #9ca3af; cursor: pointer; transition: color 0.2s; }
+.nav-link:hover { color: #fff; }
+.nav-link.active { color: #fff; }
+.nav-actions { display: flex; gap: 10px; align-items: center; }
+.btn-nav { padding: 8px 16px; border-radius: 8px; font-size: 13px; font-weight: 500; }
+.btn-nav-ghost { color: #fff; border: 1px solid #1e2436; }
+.btn-nav-ghost:hover { background: #1e2436; }
+.btn-nav-primary { background: #DFFF00; color: #0a0e1a; }
+.btn-nav-primary:hover { background: #e8ff33; }
 
-    /* Тулбар */
-    .map-toolbar {
-      position: fixed; top: 0; left: 0; right: 0; height: 60px;
-      background: rgba(20, 24, 36, 0.95); border-bottom: 1px solid #1e2436;
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 0 20px; gap: 16px; z-index: 100; backdrop-filter: blur(10px);
-    }
-    .nav-brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; }
-    .nav-brand-icon {
-      width: 32px; height: 32px; background: #DFFF00; border-radius: 8px;
-      display: flex; align-items: center; justify-content: center;
-    }
-    .nav-brand-icon svg { width: 18px; height: 18px; }
+/* ===== ЛЕНДИНГ ===== */
+.landing { padding-top: 60px; }
+.hero {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 40px;
+  padding: 60px 40px; max-width: 1200px; margin: 0 auto; align-items: center;
+}
+.hero-label {
+  display: inline-block; padding: 6px 14px; background: rgba(223,255,0,0.1);
+  border: 1px solid rgba(223,255,0,0.3); border-radius: 20px;
+  font-size: 11px; font-weight: 600; color: #DFFF00; letter-spacing: 1px;
+  margin-bottom: 20px;
+}
+.hero-title { font-size: 48px; font-weight: 800; line-height: 1.1; margin-bottom: 16px; color: #fff; }
+.hero-title span { color: #DFFF00; }
+.hero-desc { font-size: 16px; color: #9ca3af; margin-bottom: 28px; line-height: 1.6; }
+.hero-buttons { display: flex; gap: 12px; margin-bottom: 32px; }
+.hero-trust { display: flex; align-items: center; gap: 14px; }
+.hero-avatars { display: flex; }
+.hero-avatars span {
+  width: 34px; height: 34px; border-radius: 50%; background: #1e2436;
+  border: 2px solid #0a0e1a; display: flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 700; color: #DFFF00; margin-right: -10px;
+}
+.hero-avatars span:last-child { background: #DFFF00; color: #0a0e1a; }
+.hero-trust strong { font-size: 14px; }
+.hero-stars { font-size: 12px; color: #DFFF00; }
+.hero-stars span { color: #6b7280; }
+.hero-visual {
+  background: #141824; border: 1px solid #1e2436; border-radius: 16px;
+  height: 420px; position: relative; overflow: hidden;
+}
+.map-preview {
+  position: absolute; inset: 0;
+  background: linear-gradient(90deg, transparent 49%, #1e2436 49%, #1e2436 51%, transparent 51%),
+              linear-gradient(0deg, transparent 49%, #1e2436 49%, #1e2436 51%, transparent 51%),
+              #0f1320;
+  background-size: 80px 80px;
+}
+.map-preview-road {
+  position: absolute; left: -10%; top: 40%; width: 130%; height: 26px;
+  background: rgba(30,144,255,0.12); transform: rotate(-8deg); border-radius: 12px;
+}
+.map-preview-marker {
+  position: absolute; width: 40px; height: 40px; background: #DFFF00;
+  border: 3px solid #0a0e1a; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 18px; box-shadow: 0 4px 12px rgba(223,255,0,0.4);
+  animation: pulse 2s ease-in-out infinite;
+}
+@keyframes pulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.1); } }
+.hero-card {
+  position: absolute; top: 50px; right: 24px; width: 210px;
+  background: #141824; border: 1px solid #1e2436; border-radius: 12px;
+  padding: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+}
+.hero-card-img { width: 100%; height: 80px; background: linear-gradient(135deg, #2a1f1a, #1a1a2a); border-radius: 8px; margin-bottom: 10px; }
+.hero-card-name { font-size: 13px; font-weight: 600; margin-bottom: 4px; color: #fff; }
+.hero-card-meta { font-size: 11px; color: #6b7280; margin-bottom: 8px; }
+.hero-card-btn { width: 100%; padding: 6px; background: #DFFF00; color: #0a0e1a; border-radius: 6px; font-size: 11px; font-weight: 600; text-align: center; }
 
-    .map-actions { display: flex; gap: 10px; align-items: center; }
-    .map-points {
-      display: flex; align-items: center; gap: 6px; padding: 8px 12px;
-      background: #0f1320; border: 1px solid #1e2436; border-radius: 8px;
-      font-size: 13px; font-weight: 500;
-    }
-    .map-points span { color: #DFFF00; }
-    .map-btn {
-      width: 36px; height: 36px; background: #0f1320; border: 1px solid #1e2436;
-      border-radius: 8px; display: flex; align-items: center;
-      justify-content: center; transition: all 0.2s; position: relative;
-    }
-    .map-btn:hover { background: #1e2436; border-color: #DFFF00; }
-    .map-btn.active { background: #DFFF00; color: #0a0e1a; border-color: #DFFF00; }
-    .map-btn svg { width: 18px; height: 18px; }
-    .map-profile {
-      display: flex; align-items: center; gap: 8px; padding: 4px 12px 4px 4px;
-      background: #0f1320; border: 1px solid #1e2436; border-radius: 20px;
-      cursor: pointer; transition: border-color 0.2s;
-    }
-    .map-profile:hover { border-color: #DFFF00; }
-    .map-profile-avatar {
-      width: 28px; height: 28px; background: #DFFF00; border-radius: 50%;
-      display: flex; align-items: center; justify-content: center;
-      font-weight: 700; font-size: 12px; color: #0a0e1a;
-    }
-    .map-profile-name { font-size: 13px; font-weight: 500; }
+.stats-bar { max-width: 1200px; margin: 0 auto; padding: 40px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; text-align: center; }
+.stat-num { font-size: 36px; font-weight: 800; color: #DFFF00; }
+.stat-num::after { content: '+'; }
+.stat-num[data-count="98"]::after { content: '%'; }
+.stat-num-labels { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+.stat-num-labels span { font-size: 12px; color: #6b7280; }
 
-    /* Контролы карты */
-    .maplibregl-ctrl-attrib {
-      background: rgba(10,14,26,0.85) !important;
-      color: #6b7280 !important; font-size: 10px; border-radius: 6px;
-    }
-    .maplibregl-ctrl-attrib a { color: #9ca3af !important; }
-    .maplibregl-ctrl-group {
-      background: #141824 !important; border: 1px solid #1e2436 !important;
-      box-shadow: 0 4px 12px rgba(0,0,0,0.4) !important; border-radius: 8px !important;
-    }
-    .maplibregl-ctrl-group button { background: transparent !important; }
-    .maplibregl-ctrl-group button + button { border-top: 1px solid #1e2436 !important; }
-    .maplibregl-ctrl-group button span { filter: brightness(0) invert(0.8) !important; }
+.section { padding: 60px 40px; max-width: 1200px; margin: 0 auto; }
+.section-label { font-size: 12px; color: #DFFF00; font-weight: 600; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 12px; }
+.section-title { font-size: 32px; font-weight: 700; margin-bottom: 12px; color: #fff; }
+.section-subtitle { font-size: 15px; color: #9ca3af; margin-bottom: 36px; }
+.features-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 16px; }
+.feature-card { background: #141824; border: 1px solid #1e2436; border-radius: 12px; padding: 20px; transition: all 0.25s; cursor: pointer; }
+.feature-card:hover { border-color: #DFFF00; transform: translateY(-4px); }
+.feature-icon { width: 36px; height: 36px; border-radius: 8px; display: flex; align-items: center; justify-content: center; margin-bottom: 12px; font-size: 18px; }
+.feature-icon.blue { background: rgba(30,144,255,0.15); }
+.feature-icon.green { background: rgba(46,213,115,0.15); }
+.feature-icon.red { background: rgba(255,71,87,0.15); }
+.feature-icon.orange { background: rgba(255,165,2,0.15); }
+.feature-icon.purple { background: rgba(184,85,247,0.15); }
+.feature-name { font-size: 14px; font-weight: 600; margin-bottom: 4px; color: #fff; }
+.feature-desc { font-size: 12px; color: #6b7280; line-height: 1.4; }
 
-    /* Маркеры */
-    .custom-marker {
-      width: 36px; height: 36px; background: #DFFF00;
-      border: 3px solid #0a0e1a; border-radius: 50%;
-      cursor: pointer; box-shadow: 0 4px 12px rgba(223, 255, 0, 0.4);
-      display: flex; align-items: center; justify-content: center;
-      transition: transform 0.2s ease; font-size: 16px;
-    }
-    .custom-marker:hover { transform: scale(1.15); }
+.steps-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+.step-card { background: #141824; border: 1px solid #1e2436; border-radius: 16px; padding: 28px; }
+.step-number { font-size: 42px; font-weight: 800; color: #DFFF00; margin-bottom: 14px; }
+.step-card h3 { font-size: 18px; font-weight: 700; margin-bottom: 8px; color: #fff; }
+.step-card p { font-size: 14px; color: #9ca3af; line-height: 1.6; }
 
-    /* Панель места */
-    .place-panel {
-      position: fixed; top: 76px; right: 20px; width: 360px;
-      max-height: calc(100vh - 96px); background: rgba(20, 24, 36, 0.98);
-      border: 1px solid #1e2436; border-radius: 16px; overflow: hidden;
-      z-index: 50; box-shadow: 0 10px 40px rgba(0,0,0,0.5); backdrop-filter: blur(10px);
-      display: none;
-    }
-    .place-panel.active { display: block; animation: slideIn 0.3s ease; }
-    @keyframes slideIn { from { opacity: 0; transform: translateX(20px); } to { opacity: 1; transform: translateX(0); } }
-    .place-panel-header { padding: 16px; border-bottom: 1px solid #1e2436; }
-    .place-panel-name { font-size: 18px; font-weight: 700; margin-bottom: 6px; }
-    .place-panel-meta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #9ca3af; }
-    .place-panel-rating { color: #DFFF00; font-weight: 600; }
-    .place-panel-body { padding: 16px; max-height: calc(100vh - 220px); overflow-y: auto; }
-    .place-panel-address { font-size: 13px; color: #9ca3af; margin-bottom: 12px; }
-    .place-panel-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 16px; }
-    .place-tag {
-      padding: 4px 10px; background: #0f1320; border: 1px solid #1e2436;
-      border-radius: 12px; font-size: 11px; color: #9ca3af;
-    }
-    .place-panel-actions { display: flex; gap: 8px; margin-bottom: 20px; }
-    .btn-primary {
-      flex: 1; padding: 10px; background: #DFFF00; color: #0a0e1a;
-      border-radius: 8px; font-size: 13px; font-weight: 600; border: none; cursor: pointer;
-    }
-    .btn-primary:hover { background: #e8ff33; }
-    .btn-fav {
-      width: 40px; background: #0f1320; border: 1px solid #1e2436; border-radius: 10px;
-      display: flex; align-items: center; justify-content: center; transition: all 0.2s;
-    }
-    .btn-fav:hover { border-color: #FF4757; }
-    .btn-fav.active { background: #FF4757; border-color: #FF4757; }
-    .btn-fav svg { width: 18px; height: 18px; }
+.testimonials-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+.testimonial-card { background: #141824; border: 1px solid #1e2436; border-radius: 16px; padding: 26px; display: flex; flex-direction: column; gap: 14px; }
+.testimonial-stars { color: #DFFF00; letter-spacing: 3px; }
+.testimonial-card p { font-size: 14px; color: #9ca3af; line-height: 1.6; flex: 1; }
+.testimonial-author { display: flex; align-items: center; gap: 12px; }
+.testimonial-avatar { width: 40px; height: 40px; border-radius: 50%; background: #DFFF00; color: #0a0e1a; display: flex; align-items: center; justify-content: center; font-weight: 700; }
+.testimonial-author strong { display: block; font-size: 14px; color: #fff; }
+.testimonial-author span { font-size: 12px; color: #6b7280; }
 
-    /* Отзывы */
-    .reviews-section { margin-top: 20px; }
-    .reviews-header {
-      display: flex; justify-content: space-between; align-items: center;
-      margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid #1e2436;
-    }
-    .reviews-title { font-size: 14px; font-weight: 600; }
-    .reviews-count { font-size: 12px; color: #6b7280; }
-    .btn-add-review {
-      padding: 8px 12px; background: #DFFF00; color: #0a0e1a;
-      border-radius: 8px; font-size: 12px; font-weight: 600; border: none; cursor: pointer;
-    }
-    .review-item {
-      padding: 12px; background: #0f1320; border: 1px solid #1e2436;
-      border-radius: 10px; margin-bottom: 10px;
-    }
-    .review-header { display: flex; justify-content: space-between; margin-bottom: 6px; }
-    .review-author { font-size: 13px; font-weight: 600; }
-    .review-date { font-size: 11px; color: #6b7280; }
-    .review-stars { display: flex; gap: 2px; margin-bottom: 6px; }
-    .review-stars .filled { color: #DFFF00; }
-    .review-stars .empty { color: #1e2436; }
-    .review-text { font-size: 13px; color: #9ca3af; line-height: 1.5; }
-    .no-reviews { text-align: center; padding: 20px; color: #6b7280; font-size: 13px; }
+.partners-section { padding-top: 20px; padding-bottom: 40px; }
+.partners-row { display: flex; flex-wrap: wrap; gap: 14px; }
+.partner { padding: 14px 26px; background: #141824; border: 1px solid #1e2436; border-radius: 12px; font-size: 13px; font-weight: 600; color: #6b7280; transition: all 0.2s; }
+.partner:hover { color: #DFFF00; border-color: rgba(223,255,0,0.4); }
 
-    /* Toast */
-    .toast {
-      position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(100px);
-      background: #141824; border: 1px solid #DFFF00; border-radius: 10px;
-      padding: 12px 20px; font-size: 14px; font-weight: 500; z-index: 300;
-      box-shadow: 0 10px 30px rgba(0,0,0,0.5); transition: transform 0.3s ease;
-    }
-    .toast.show { transform: translateX(-50%) translateY(0); }
+.faq-list { max-width: 760px; }
+.faq-item { background: #141824; border: 1px solid #1e2436; border-radius: 12px; margin-bottom: 10px; overflow: hidden; }
+.faq-q { width: 100%; display: flex; justify-content: space-between; align-items: center; padding: 16px 20px; font-size: 15px; font-weight: 600; color: #fff; text-align: left; }
+.faq-q span { color: #DFFF00; font-size: 20px; transition: transform 0.3s; }
+.faq-item.open .faq-q span { transform: rotate(45deg); }
+.faq-a { max-height: 0; overflow: hidden; transition: max-height 0.3s ease; }
+.faq-a div { padding: 0 20px 16px; font-size: 14px; color: #9ca3af; line-height: 1.6; }
+.faq-item.open .faq-a { max-height: 200px; }
 
-    /* Статус подключения */
-    .db-status {
-      position: fixed; bottom: 20px; left: 20px;
-      padding: 8px 16px; border-radius: 8px; font-size: 12px;
-      z-index: 200; backdrop-filter: blur(10px);
-    }
-    .db-status.connected { background: rgba(46,213,115,0.2); border: 1px solid #2ED573; color: #2ED573; }
-    .db-status.disconnected { background: rgba(255,71,87,0.2); border: 1px solid #FF4757; color: #FF4757; }
+.cta-block { background: linear-gradient(135deg, #141824, #1e2436); border: 1px solid #1e2436; border-radius: 20px; padding: 48px; display: flex; justify-content: space-between; align-items: center; gap: 24px; flex-wrap: wrap; }
+.cta-title { font-size: 30px; font-weight: 800; margin-bottom: 8px; color: #fff; }
+.cta-buttons { display: flex; gap: 12px; }
+
+.footer { border-top: 1px solid #1e2436; padding: 48px 40px 24px; background: #0d1120; }
+.footer-content { max-width: 1200px; margin: 0 auto; }
+.footer-cols { display: grid; grid-template-columns: 2fr 1fr 1fr 2fr; gap: 32px; }
+.footer-about { font-size: 13px; color: #6b7280; line-height: 1.6; margin-top: 12px; }
+.footer-col h4 { font-size: 14px; font-weight: 700; margin-bottom: 14px; color: #fff; }
+.footer-col a { display: block; font-size: 13px; color: #6b7280; margin-bottom: 10px; transition: color 0.2s; }
+.footer-col a:hover { color: #DFFF00; }
+.footer-social { display: flex; gap: 10px; margin-top: 16px; }
+.footer-social a { width: 36px; height: 36px; border-radius: 10px; background: #141824; border: 1px solid #1e2436; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: #9ca3af; }
+.footer-social a:hover { border-color: #DFFF00; color: #DFFF00; }
+.newsletter { display: flex; gap: 8px; margin-top: 12px; }
+.newsletter input { flex: 1; padding: 10px 12px; background: #0f1320; border: 1px solid #1e2436; border-radius: 8px; color: #fff; font-size: 13px; outline: none; }
+.newsletter input:focus { border-color: #DFFF00; }
+.newsletter .btn-primary { width: auto; padding: 10px 16px; font-size: 13px; }
+.footer-bottom { max-width: 1200px; margin: 32px auto 0; padding-top: 20px; border-top: 1px solid #1e2436; display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; font-size: 12px; color: #6b7280; }
+.footer-links { display: flex; gap: 20px; }
+.footer-links a { font-size: 12px; color: #6b7280; }
+.footer-links a:hover { color: #DFFF00; }
+
+/* ===== КАРТА ===== */
+.map-screen { position: fixed; inset: 0; }
+#map { width: 100%; height: 100vh; z-index: 1; }
+
+.maplibregl-ctrl-attrib { background: rgba(10,14,26,0.85) !important; color: #6b7280 !important; font-size: 10px; border-radius: 6px; }
+.maplibregl-ctrl-attrib a { color: #9ca3af !important; }
+.maplibregl-ctrl-group { background: #141824 !important; border: 1px solid #1e2436 !important; box-shadow: 0 4px 12px rgba(0,0,0,0.4) !important; border-radius: 8px !important; }
+.maplibregl-ctrl-group button { background: transparent !important; }
+.maplibregl-ctrl-group button + button { border-top: 1px solid #1e2436 !important; }
+.maplibregl-ctrl-group button span { filter: brightness(0) invert(0.8) !important; }
+
+.map-toolbar {
+  position: fixed; top: 0; left: 0; right: 0; height: 60px;
+  background: rgba(20, 24, 36, 0.95); border-bottom: 1px solid #1e2436;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 20px; gap: 16px; z-index: 100; backdrop-filter: blur(10px);
+}
+.map-search { flex: 1; max-width: 600px; margin: 0 auto; position: relative; }
+.map-search input { width: 100%; padding: 10px 14px 10px 36px; background: #0f1320; border: 1px solid #1e2436; border-radius: 8px; color: #fff; font-size: 13px; outline: none; }
+.map-search input:focus { border-color: #DFFF00; }
+.map-search > svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; color: #6b7280; }
+.search-results { position: absolute; top: calc(100% + 8px); left: 0; right: 0; background: #141824; border: 1px solid #1e2436; border-radius: 10px; max-height: 320px; overflow-y: auto; box-shadow: 0 10px 30px rgba(0,0,0,0.5); display: none; z-index: 101; }
+.search-results.active { display: block; }
+.search-result-item { padding: 12px 14px; cursor: pointer; border-bottom: 1px solid #1e2436; display: flex; align-items: center; gap: 12px; transition: background 0.15s; }
+.search-result-item:hover { background: #1e2436; }
+.search-result-icon { width: 36px; height: 36px; background: #0f1320; border-radius: 8px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.search-result-icon svg { width: 18px; height: 18px; color: #DFFF00; }
+.search-result-info { flex: 1; min-width: 0; }
+.search-result-name { font-size: 13px; font-weight: 600; margin-bottom: 2px; color: #fff; }
+.search-result-address { font-size: 11px; color: #6b7280; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.search-result-rating { display: flex; align-items: center; gap: 4px; font-size: 12px; color: #DFFF00; font-weight: 600; flex-shrink: 0; }
+.search-empty { padding: 20px; text-align: center; color: #6b7280; font-size: 13px; }
+
+.map-actions { display: flex; gap: 10px; align-items: center; }
+.map-points { display: flex; align-items: center; gap: 6px; padding: 8px 12px; background: #0f1320; border: 1px solid #1e2436; border-radius: 8px; font-size: 13px; font-weight: 500; color: #fff; }
+.map-points span { color: #DFFF00; }
+.map-btn { width: 36px; height: 36px; background: #0f1320; border: 1px solid #1e2436; border-radius: 8px; color: #fff; display: flex; align-items: center; justify-content: center; transition: all 0.2s; position: relative; }
+.map-btn:hover { background: #1e2436; border-color: #DFFF00; }
+.map-btn.active { background: #DFFF00; color: #0a0e1a; border-color: #DFFF00; }
+.map-btn svg { width: 18px; height: 18px; }
+.map-btn .badge { position: absolute; top: -6px; right: -6px; background: #FF4757; color: #fff; font-size: 9px; font-weight: 700; padding: 2px 5px; border-radius: 8px; min-width: 16px; text-align: center; }
+.map-profile { display: flex; align-items: center; gap: 8px; padding: 4px 12px 4px 4px; background: #0f1320; border: 1px solid #1e2436; border-radius: 20px; cursor: pointer; transition: border-color 0.2s; }
+.map-profile:hover { border-color: #DFFF00; }
+.map-profile-avatar { width: 28px; height: 28px; background: #DFFF00; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 12px; color: #0a0e1a; overflow: hidden; background-size: cover; background-position: center; }
+.map-profile-name { font-size: 13px; font-weight: 500; color: #fff; }
+
+.custom-marker { width: 36px; height: 36px; background: #DFFF00; border: 3px solid #0a0e1a; border-radius: 50%; cursor: pointer; box-shadow: 0 4px 12px rgba(223, 255, 0, 0.4); display: flex; align-items: center; justify-content: center; transition: transform 0.2s ease; font-size: 16px; }
+.custom-marker:hover { transform: scale(1.15); }
+.custom-marker svg { width: 16px; height: 16px; color: #0a0e1a; }
+
+.place-panel { position: fixed; top: 76px; right: 20px; width: 360px; max-height: calc(100vh - 96px); background: rgba(20, 24, 36, 0.98); border: 1px solid #1e2436; border-radius: 16px; overflow: hidden; z-index: 50; box-shadow: 0 10px 40px rgba(0,0,0,0.5); backdrop-filter: blur(10px); display: none; }
+.place-panel.active { display: block; animation: slideIn 0.3s ease; }
+@keyframes slideIn { from { opacity: 0; transform: translateX(20px); } to { opacity: 1; transform: translateX(0); } }
+.place-panel-header { padding: 16px; border-bottom: 1px solid #1e2436; }
+.place-panel-name { font-size: 18px; font-weight: 700; margin-bottom: 6px; color: #fff; }
+.place-panel-meta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #9ca3af; }
+.place-panel-rating { color: #DFFF00; font-weight: 600; }
+.place-panel-body { padding: 16px; max-height: calc(100vh - 220px); overflow-y: auto; }
+.place-panel-address { font-size: 13px; color: #9ca3af; margin-bottom: 12px; line-height: 1.4; }
+.place-panel-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 16px; }
+.place-tag { padding: 4px 10px; background: #0f1320; border: 1px solid #1e2436; border-radius: 12px; font-size: 11px; color: #9ca3af; }
+.place-panel-actions { display: flex; gap: 8px; margin-bottom: 20px; }
+.place-panel-actions .btn-primary { flex: 1; padding: 10px; font-size: 13px; }
+.btn-fav, .btn-delete { width: 40px; background: #0f1320; border: 1px solid #1e2436; border-radius: 10px; color: #fff; display: flex; align-items: center; justify-content: center; transition: all 0.2s; }
+.btn-fav:hover { border-color: #FF4757; }
+.btn-fav.active { background: #FF4757; border-color: #FF4757; }
+.btn-fav svg, .btn-delete svg { width: 18px; height: 18px; }
+.btn-delete { color: #FF4757; }
+.btn-delete:hover { background: #FF4757; color: #fff; }
+
+.reviews-section { margin-top: 20px; }
+.reviews-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid #1e2436; }
+.reviews-title { font-size: 14px; font-weight: 600; color: #fff; }
+.reviews-count { font-size: 12px; color: #6b7280; }
+.btn-add-review { padding: 8px 12px; background: #DFFF00; color: #0a0e1a; border-radius: 8px; font-size: 12px; font-weight: 600; }
+.review-item { padding: 12px; background: #0f1320; border: 1px solid #1e2436; border-radius: 10px; margin-bottom: 10px; }
+.review-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.review-author { font-size: 13px; font-weight: 600; color: #fff; }
+.review-date { font-size: 11px; color: #6b7280; }
+.review-stars { display: flex; gap: 2px; margin-bottom: 6px; }
+.review-stars .filled { color: #DFFF00; }
+.review-stars .empty { color: #1e2436; }
+.review-text { font-size: 13px; color: #9ca3af; line-height: 1.5; }
+.no-reviews { text-align: center; padding: 20px; color: #6b7280; font-size: 13px; }
+
+/* ===== ПРОФИЛЬ ===== */
+.profile-screen { padding-top: 60px; min-height: 100vh; background: #0a0e1a; }
+.profile-container { max-width: 900px; margin: 0 auto; padding: 32px 24px; }
+.profile-header { background: #141824; border: 1px solid #1e2436; border-radius: 16px; padding: 32px; margin-bottom: 24px; }
+.profile-top { display: flex; align-items: center; gap: 24px; margin-bottom: 24px; }
+.profile-avatar { width: 90px; height: 90px; border-radius: 50%; background: #DFFF00; display: flex; align-items: center; justify-content: center; font-size: 36px; font-weight: 700; color: #0a0e1a; border: 3px solid #DFFF00; }
+.profile-info { flex: 1; }
+.profile-name { font-size: 24px; font-weight: 700; margin-bottom: 6px; color: #fff; }
+.profile-uni { font-size: 13px; color: #9ca3af; margin-bottom: 10px; }
+.profile-level { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; background: rgba(223,255,0,0.1); border: 1px solid rgba(223,255,0,0.3); border-radius: 16px; font-size: 12px; font-weight: 500; color: #DFFF00; }
+.profile-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.stat-card { background: #0f1320; border: 1px solid #1e2436; border-radius: 12px; padding: 16px; }
+.stat-value { font-size: 24px; font-weight: 700; margin-bottom: 4px; color: #fff; }
+.stat-label { font-size: 11px; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.5px; }
+.profile-section { background: #141824; border: 1px solid #1e2436; border-radius: 16px; padding: 24px; margin-bottom: 16px; }
+.profile-section-title { font-size: 16px; font-weight: 600; margin-bottom: 16px; color: #fff; }
+
+/* ===== МОДАЛКИ ===== */
+.modal-overlay { position: fixed; inset: 0; background: rgba(10, 14, 26, 0.8); backdrop-filter: blur(8px); z-index: 200; display: none; align-items: center; justify-content: center; padding: 20px; }
+.modal-overlay.active { display: flex; }
+.modal { background: #141824; border: 1px solid #1e2436; border-radius: 16px; width: 100%; max-width: 440px; max-height: 90vh; overflow-y: auto; box-shadow: 0 20px 60px rgba(0,0,0,0.5); animation: modalIn 0.3s ease; }
+.modal.wide { max-width: 600px; }
+@keyframes modalIn { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
+.modal-header { padding: 20px 20px 0; display: flex; justify-content: space-between; align-items: flex-start; }
+.modal-title { font-size: 18px; font-weight: 700; margin-bottom: 4px; color: #fff; }
+.modal-subtitle { font-size: 12px; color: #6b7280; }
+.modal-close { width: 32px; height: 32px; background: #0f1320; border: 1px solid #1e2436; border-radius: 8px; color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer; font-size: 18px; }
+.modal-close:hover { background: #FF4757; border-color: #FF4757; }
+.modal-body { padding: 20px; }
+.modal-body input, .modal-body select, .modal-body textarea { width: 100%; padding: 10px 12px; background: #0f1320; border: 1px solid #1e2436; border-radius: 8px; color: #fff; font-size: 14px; outline: none; }
+.modal-body input:focus, .modal-body select:focus, .modal-body textarea:focus { border-color: #DFFF00; }
+.modal-body textarea { min-height: 90px; resize: vertical; }
+.modal-footer { padding: 0 20px 20px; }
+
+.toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(100px); background: #141824; border: 1px solid #DFFF00; border-radius: 10px; padding: 12px 20px; font-size: 14px; font-weight: 500; z-index: 300; box-shadow: 0 10px 30px rgba(0,0,0,0.5); transition: transform 0.3s ease; color: #fff; }
+.toast.show { transform: translateX(-50%) translateY(0); }
+
+/* ===== АДАПТИВ ===== */
+@media (max-width: 900px) {
+  .hero { grid-template-columns: 1fr; padding: 40px 20px; gap: 32px; }
+  .hero-title { font-size: 34px; }
+  .nav-links { display: none; }
+  .features-grid { grid-template-columns: repeat(2, 1fr); }
+  .steps-grid, .testimonials-grid { grid-template-columns: 1fr; }
+  .stats-bar { grid-template-columns: repeat(2, 1fr); }
+  .stat-num-labels { grid-template-columns: repeat(2, 1fr); }
+  .cta-block { flex-direction: column; text-align: center; }
+  .profile-stats { grid-template-columns: repeat(2, 1fr); }
+  .place-panel { width: calc(100% - 32px); right: 16px; }
+  .section { padding: 40px 20px; }
+  .footer-cols { grid-template-columns: 1fr 1fr; }
+}
   </style>
 </head>
 <body>
 
-  <!-- Экран загрузки -->
-  <div id="loading-screen">
-    <div class="spinner"></div>
-    <div id="loading-status">Загрузка StudMap...</div>
-    <div id="loading-error">
-      <p>❌ Не удалось загрузить библиотеку карты</p>
-      <p style="margin-top:8px;font-size:12px;color:#6b7280;">Проверьте подключение к интернету и обновите страницу</p>
-    </div>
-  </div>
+  <!-- ==================== 1. ЛЕНДИНГ ==================== -->
+  <section id="screen-landing" class="screen active">
+    <nav class="navbar">
+      <div class="nav-brand">
+        <div class="nav-brand-icon"><svg viewBox="0 0 24 24" fill="none" stroke="#0a0e1a" stroke-width="2.5"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg></div>
+        <span>StudMap</span>
+      </div>
+      <div class="nav-links">
+        <a class="nav-link" href="#features">Возможности</a>
+        <a class="nav-link" href="#how">Как работает</a>
+        <a class="nav-link" href="#reviews">Отзывы</a>
+        <a class="nav-link" href="#faq">FAQ</a>
+      </div>
+      <div class="nav-actions">
+        <button class="btn-nav btn-nav-ghost" id="nav-login">Войти</button>
+        <button class="btn-nav btn-nav-primary" id="nav-signup">Создать аккаунт</button>
+      </div>
+    </nav>
 
-  <!-- Карта -->
+    <div class="landing">
+      <div class="hero">
+        <div class="hero-content">
+          <div class="hero-label">🎓 ВСЁ, ЧТО НУЖНО СТУДЕНТУ</div>
+          <h1 class="hero-title">Всё, что нужно студенту, <span>на одной карте.</span></h1>
+          <p class="hero-desc">Кофейни с розетками, библиотеки, скидки и Wi-Fi — найди идеальное место для учёбы рядом с кампусом за 30 секунд.</p>
+          <div class="hero-buttons">
+            <button class="btn-primary btn-wide" id="hero-start">Создать аккаунт</button>
+            <button class="btn-secondary btn-wide" id="hero-map">Открыть карту</button>
+          </div>
+          <div class="hero-trust">
+            <div class="hero-avatars"><span>А</span><span>М</span><span>Д</span><span>+</span></div>
+            <div><strong>4 000+ студентов</strong><div class="hero-stars">★★★★★ <span>4.9 — средняя оценка</span></div></div>
+          </div>
+        </div>
+        <div class="hero-visual">
+          <div class="map-preview">
+            <div class="map-preview-marker" style="top:24%; left:20%;">📚</div>
+            <div class="map-preview-marker" style="top:52%; left:55%;">☕</div>
+            <div class="map-preview-marker" style="top:70%; left:30%;">🔌</div>
+            <div class="map-preview-road"></div>
+            <div class="hero-card">
+              <div class="hero-card-img"></div>
+              <div class="hero-card-name">Кофейня «Кофеин»</div>
+              <div class="hero-card-meta">Ленинский пр-т, 26 · 4.9 ★</div>
+              <div class="hero-card-btn">Маршрут</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="stats-bar">
+        <div class="stat-num" data-count="320">0</div>
+        <div class="stat-num" data-count="4000">0</div>
+        <div class="stat-num" data-count="12500">0</div>
+        <div class="stat-num" data-count="98">0</div>
+        <div class="stat-num-labels"><span>мест на карте</span><span>активных студентов</span><span>отзывов оставлено</span><span>% рекомендуют</span></div>
+      </div>
+
+      <div class="section" id="features">
+        <div class="section-label">ЧТО НА КАРТЕ</div>
+        <h2 class="section-title">Найди место под свои планы</h2>
+        <p class="section-subtitle">Пять категорий для идеального студенческого дня</p>
+        <div class="features-grid">
+          <div class="feature-card"><div class="feature-icon blue">📚</div><div class="feature-name">Учёба</div><div class="feature-desc">Библиотеки и тихие места</div></div>
+          <div class="feature-card"><div class="feature-icon green">🍽️</div><div class="feature-name">Еда</div><div class="feature-desc">Кафе и столовые</div></div>
+          <div class="feature-card"><div class="feature-icon red">💰</div><div class="feature-name">Скидки</div><div class="feature-desc">По студенческому</div></div>
+          <div class="feature-card"><div class="feature-icon orange">🔌</div><div class="feature-name">Розетки</div><div class="feature-desc">Где зарядить ноут</div></div>
+          <div class="feature-card"><div class="feature-icon purple">📶</div><div class="feature-name">Wi-Fi</div><div class="feature-desc">Быстрый и бесплатный</div></div>
+        </div>
+      </div>
+
+      <div class="section" id="how">
+        <div class="section-label">КАК ЭТО РАБОТАЕТ</div>
+        <h2 class="section-title">От поиска до места — три шага</h2>
+        <div class="steps-grid">
+          <div class="step-card"><div class="step-number">01</div><h3>Выбери, что нужно</h3><p>Отметь категории: тишина, розетки, Wi-Fi или скидки — и карта покажет подходящие места.</p></div>
+          <div class="step-card"><div class="step-number">02</div><h3>Посмотри детали</h3><p>Рейтинг, отзывы студентов, часы работы и расстояние — всё на одном экране.</p></div>
+          <div class="step-card"><div class="step-number">03</div><h3>Сохрани и отправляйся</h3><p>Добавь место в избранное и построй маршрут. Твои находки копятся в баллы.</p></div>
+        </div>
+      </div>
+
+      <div class="section" id="reviews">
+        <div class="section-label">ОТЗЫВЫ СТУДЕНТОВ</div>
+        <h2 class="section-title">Нам доверяют</h2>
+        <div class="testimonials-grid">
+          <div class="testimonial-card"><div class="testimonial-stars">★★★★★</div><p>«Нашла кофейню с розетками за 2 минуты между парами.»</p><div class="testimonial-author"><div class="testimonial-avatar">А</div><div><strong>Алина К.</strong><span>БФУ им. Канта, 3 курс</span></div></div></div>
+          <div class="testimonial-card"><div class="testimonial-stars">★★★★★</div><p>«Отзывы реальные, без рекламы. Видно, где тихо, а где музыка орёт.»</p><div class="testimonial-author"><div class="testimonial-avatar">М</div><div><strong>Максим П.</strong><span>КГТУ, 2 курс</span></div></div></div>
+          <div class="testimonial-card"><div class="testimonial-stars">★★★★★</div><p>«Скидки по студенческому в одном месте. За семестр сэкономила больше, чем стоит подписка на кино.»</p><div class="testimonial-author"><div class="testimonial-avatar">Д</div><div><strong>Дарья В.</strong><span>РАНХиГС, 4 курс</span></div></div></div>
+        </div>
+      </div>
+
+      <div class="section partners-section">
+        <div class="section-label">НАМ ДОВЕРЯЮТ</div>
+        <div class="partners-row"><div class="partner">БФУ им. И. Канта</div><div class="partner">КГТУ</div><div class="partner">РАНХиГС</div><div class="partner">Колледж сервиса</div><div class="partner">Калининградский техникум</div><div class="partner">КИТиС</div></div>
+      </div>
+
+      <div class="section" id="faq">
+        <div class="section-label">ЧАСТЫЕ ВОПРОСЫ</div>
+        <h2 class="section-title">Всё остальное — в FAQ</h2>
+        <div class="faq-list">
+          <div class="faq-item"><button class="faq-q">StudMap бесплатный? <span>+</span></button><div class="faq-a"><div>Да, полностью. Регистрация, карта, фильтры и отзывы — без оплаты.</div></div></div>
+          <div class="faq-item"><button class="faq-q">Как добавить своё место на карту? <span>+</span></button><div class="faq-a"><div>Нажми «+» в тулбаре карты, кликни по нужной точке и заполни форму.</div></div></div>
+          <div class="faq-item"><button class="faq-q">Нужен ли студенческий билет для скидок? <span>+</span></button><div class="faq-a"><div>Да, скидки действуют только при предъявлении студенческого билета.</div></div></div>
+          <div class="faq-item"><button class="faq-q">Где хранятся мои данные? <span>+</span></button><div class="faq-a"><div>В демо-версии всё хранится локально в твоём браузере (localStorage).</div></div></div>
+          <div class="faq-item"><button class="faq-q">Работает ли в других городах? <span>+</span></button><div class="faq-a"><div>Карта интерактивная — можно переместить её в любой город.</div></div></div>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="cta-block">
+          <div><div class="section-label">ПРИСОЕДИНЯЙСЯ · БЕСПЛАТНО</div><h2 class="cta-title">Открой Калининград со StudMap</h2><p class="hero-desc" style="margin-bottom:0">4 000+ студентов уже нашли свои любимые места</p></div>
+          <div class="cta-buttons"><button class="btn-primary btn-wide" id="cta-start">Создать аккаунт</button><button class="btn-secondary btn-wide" id="cta-map">Войти</button></div>
+        </div>
+      </div>
+    </div>
+
+    <footer class="footer">
+      <div class="footer-content footer-cols">
+        <div class="footer-col"><div class="nav-brand"><div class="nav-brand-icon"><svg viewBox="0 0 24 24" fill="none" stroke="#0a0e1a" stroke-width="2.5"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/></svg></div><span>StudMap</span></div><p class="footer-about">Карта студенческих мест Калининграда.</p><div class="footer-social"><a href="#">VK</a><a href="#">TG</a><a href="#">YT</a></div></div>
+        <div class="footer-col"><h4>Продукт</h4><a href="#features">Возможности</a><a href="#how">Как работает</a><a href="#reviews">Отзывы</a><a href="#faq">FAQ</a></div>
+        <div class="footer-col"><h4>Компания</h4><a href="#">О нас</a><a href="#">Блог</a><a href="#">Вакансии</a><a href="#">Контакты</a></div>
+        <div class="footer-col"><h4>Подписка</h4><p class="footer-about">Раз в месяц — подборка новых мест.</p><form class="newsletter" id="newsletter-form"><input type="email" id="newsletter-email" placeholder="Твоя почта" required /><button type="submit" class="btn-primary">OK</button></form></div>
+      </div>
+      <div class="footer-bottom"><span>© <span id="footer-year">2026</span> StudMap</span><div class="footer-links"><a href="#">Политика конфиденциальности</a><a href="#">Условия использования</a></div></div>
+    </footer>
+  </section>
+
+  <!-- ==================== 2. АВТОРИЗАЦИЯ ==================== -->
+  <section id="screen-auth" class="screen">
+    <div class="auth-bg"></div>
+    <div class="auth-card">
+      <div class="auth-logo"><svg viewBox="0 0 24 24" fill="none" stroke="#0a0e1a" stroke-width="2.5"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg></div>
+      <div id="view-login" class="form-view active">
+        <h1 class="auth-title">Вход для студентов</h1>
+        <p class="auth-subtitle">Войди, чтобы сохранять места и копить баллы</p>
+        <form id="form-login">
+          <div class="field"><label>Почта</label><div class="input-wrap"><span class="input-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg></span><input type="email" id="login-email" placeholder="student@university.ru" /></div><div class="error-msg" id="err-login-email"></div></div>
+          <div class="field"><label>Пароль</label><div class="input-wrap"><span class="input-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg></span><input type="password" id="login-password" placeholder="••••••••" /></div><div class="error-msg" id="err-login-password"></div></div>
+          <div class="auth-row"><label class="remember"><input type="checkbox" /> Запомнить меня</label><a href="#" class="forgot">Забыли пароль?</a></div>
+          <button type="submit" class="btn-primary">Войти</button>
+        </form>
+        <div class="auth-switch">Впервые здесь? <a data-switch="signup">Создать аккаунт</a></div>
+      </div>
+      <div id="view-signup" class="form-view">
+        <h1 class="auth-title">Создать аккаунт</h1>
+        <p class="auth-subtitle">Сохраняй места и получай баллы за находки</p>
+        <form id="form-signup">
+          <div class="field"><label>Имя</label><div class="input-wrap"><span class="input-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span><input type="text" id="signup-name" placeholder="Как к тебе обращаться?" /></div><div class="error-msg" id="err-signup-name"></div></div>
+          <div class="field"><label>Почта</label><div class="input-wrap"><span class="input-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg></span><input type="email" id="signup-email" placeholder="student@university.ru" /></div><div class="error-msg" id="err-signup-email"></div></div>
+          <div class="field"><label>Пароль</label><div class="input-wrap"><span class="input-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg></span><input type="password" id="signup-password" placeholder="Минимум 6 символов" /></div><div class="error-msg" id="err-signup-password"></div></div>
+          <div class="field"><label>Повтори пароль</label><div class="input-wrap"><span class="input-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg></span><input type="password" id="signup-password2" placeholder="••••••••" /></div><div class="error-msg" id="err-signup-password2"></div></div>
+          <button type="submit" class="btn-primary">Зарегистрироваться</button>
+        </form>
+        <div class="auth-switch">Уже есть аккаунт? <a data-switch="login">Войти</a></div>
+      </div>
+      <div class="auth-footer">Данные защищены · StudMap 2026</div>
+    </div>
+  </section>
+
+  <!-- ==================== 3. КАРТА ==================== -->
   <section id="screen-map" class="screen map-screen">
     <div class="map-toolbar">
-      <div class="nav-brand">
-        <div class="nav-brand-icon">
-          <svg viewBox="0 0 24 24" fill="none" stroke="#0a0e1a" stroke-width="2.5">
-            <path d="M22 10v6M2 10l10-5 10 5-10 5z"/>
-          </svg>
-        </div>
-        <span>StudMap</span>
+      <div class="nav-brand"><div class="nav-brand-icon"><svg viewBox="0 0 24 24" fill="none" stroke="#0a0e1a" stroke-width="2.5"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/></svg></div><span>StudMap</span></div>
+      <div class="map-search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input type="text" id="map-search-input" placeholder="Поиск мест..." />
+        <div class="search-results" id="search-results"></div>
       </div>
       <div class="map-actions">
         <div class="map-points">⚡ <span id="map-points-value">0</span> баллов</div>
-        <div class="map-profile" id="btn-profile">
-          <div class="map-profile-avatar" id="map-avatar">С</div>
-          <span class="map-profile-name" id="map-name">Студент</span>
-        </div>
+        <button class="map-btn" id="btn-add-point" title="Добавить место"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
+        <button class="map-btn" id="btn-favorites" title="Избранное"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/></svg><span class="badge" id="fav-count">0</span></button>
+        <div class="map-profile" id="btn-profile"><div class="map-profile-avatar" id="map-avatar">С</div><span class="map-profile-name" id="map-name">Студент</span></div>
       </div>
     </div>
-
     <div id="map"></div>
-
     <div class="place-panel" id="place-panel">
-      <div class="place-panel-header">
-        <div class="place-panel-name" id="place-name">Название места</div>
-        <div class="place-panel-meta">
-          <span class="place-panel-rating">★ <span id="place-rating">5.0</span></span>
-          <span>·</span>
-          <span id="place-reviews">0 отзывов</span>
-        </div>
-      </div>
+      <div class="place-panel-header"><div class="place-panel-name" id="place-name">Название места</div><div class="place-panel-meta"><span class="place-panel-rating">★ <span id="place-rating">5.0</span></span><span>·</span><span id="place-reviews">0 отзывов</span></div></div>
       <div class="place-panel-body">
         <div class="place-panel-address" id="place-address">Адрес не указан</div>
         <div class="place-panel-tags" id="place-tags"></div>
-        <div class="place-panel-actions">
-          <button class="btn-primary" id="btn-route">🧭 Маршрут</button>
-          <button class="btn-fav" id="btn-fav-place">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/>
-            </svg>
-          </button>
-        </div>
-        <div class="reviews-section">
-          <div class="reviews-header">
-            <div>
-              <div class="reviews-title">Отзывы студентов</div>
-              <div class="reviews-count" id="reviews-count">0 отзывов</div>
-            </div>
-          </div>
-          <div id="reviews-list"></div>
-        </div>
+        <div class="place-panel-actions"><button class="btn-primary" id="btn-route">🧭 Маршрут</button><button class="btn-fav" id="btn-fav-place"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/></svg></button></div>
+        <div class="reviews-section"><div class="reviews-header"><div><div class="reviews-title">Отзывы</div><div class="reviews-count" id="reviews-count">0 отзывов</div></div></div><div id="reviews-list"></div></div>
       </div>
     </div>
-
-    <!-- Статус подключения к БД -->
-    <div class="db-status disconnected" id="db-status">⏳ Подключение к БД...</div>
   </section>
+
+  <!-- ==================== 4. ПРОФИЛЬ ==================== -->
+  <section id="screen-profile" class="screen profile-screen">
+    <nav class="navbar">
+      <div class="nav-brand"><div class="nav-brand-icon"><svg viewBox="0 0 24 24" fill="none" stroke="#0a0e1a" stroke-width="2.5"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/></svg></div><span>StudMap</span></div>
+      <div class="nav-links"><span class="nav-link" id="nav-map">Карта</span><span class="nav-link active">Профиль</span></div>
+      <div class="nav-actions"><button class="btn-nav btn-nav-ghost" id="btn-logout">Выйти</button></div>
+    </nav>
+    <div class="profile-container">
+      <div class="profile-header">
+        <div class="profile-top"><div class="profile-avatar" id="profile-avatar">С</div><div class="profile-info"><h1 class="profile-name" id="profile-name">Студент</h1><div class="profile-uni" id="profile-uni">Университет не указан</div><div class="profile-level">⭐ Уровень 1 · Исследователь</div></div></div>
+        <div class="profile-stats"><div class="stat-card"><div class="stat-value" id="stat-points">0</div><div class="stat-label">Баллов</div></div><div class="stat-card"><div class="stat-value" id="stat-favorites">0</div><div class="stat-label">В избранном</div></div><div class="stat-card"><div class="stat-value" id="stat-places">0</div><div class="stat-label">Мест добавлено</div></div><div class="stat-card"><div class="stat-value" id="stat-days">1</div><div class="stat-label">Дней с нами</div></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- МОДАЛКИ -->
+  <div class="modal-overlay" id="modal-add-point"><div class="modal"><div class="modal-header"><div><div class="modal-title">Добавить место</div><div class="modal-subtitle">Точка отправится на модерацию</div></div><button class="modal-close" data-close="modal-add-point">×</button></div><div class="modal-body"><div class="field"><label>Название</label><input type="text" id="add-point-name" placeholder="Кофейня «Кофеин»" /></div><div class="field"><label>Адрес</label><input type="text" id="add-point-address" placeholder="Ленинский пр-т, 26" /></div><div class="field"><label>Категория</label><select id="add-point-category"><option value="food">Еда / Кафе</option><option value="study">Учёба / Библиотека</option><option value="wifi">Место с Wi-Fi</option><option value="other">Другое</option></select></div></div><div class="modal-footer"><button class="btn-primary" id="btn-save-point">Отправить</button></div></div></div>
+
+  <div class="modal-overlay" id="modal-favorites"><div class="modal wide"><div class="modal-header"><div><div class="modal-title">❤️ Избранные места</div></div><button class="modal-close" data-close="modal-favorites">×</button></div><div class="modal-body"><div id="favorites-list"></div></div></div></div>
 
   <div class="toast" id="toast"></div>
 
   <script>
-    // ============================================
-    // КОНФИГУРАЦИЯ SUPABASE
-    // Замени на свои значения из Supabase Dashboard!
-    // ============================================
-    const SUPABASE_URL = 'https://pqjdsfynebmmmtwku.supabase.co';
-    const SUPABASE_KEY = 'sb_publishable_Oc6EptYlpOryW7yOiVbxXw_KFD-cNp2';
+// ==========================================
+// StudMap — ПОЛНАЯ ВЕРСИЯ
+// ==========================================
 
-    // ============================================
-    // ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ
-    // ============================================
-    let map = null;
-    let markers = [];
-    let currentPlace = null;
-    let supabaseClient = null;
-    let isSupabaseConnected = false;
+const DEFAULT_PLACES = [
+  { id: 1001, name: 'Научная библиотека БФУ', address: 'ул. Чернышевского, 2, Калининград', category: 'study', tags: ['Тихо', 'Wi-Fi', 'Розетки'], coords: [20.5130, 54.7110], createdBy: 'system', status: 'approved' },
+  { id: 1002, name: 'Кофейня «Кофеин»', address: 'Ленинский пр-т, 26, Калининград', category: 'food', tags: ['Wi-Fi', 'Розетки', 'Скидка 10%'], coords: [20.5132, 54.7009], createdBy: 'system', status: 'approved' },
+  { id: 1003, name: 'Остров Канта (Кампус)', address: 'Остров Октябрьский, Калининград', category: 'study', tags: ['Тихо', 'Wi-Fi', 'Вид на собор'], coords: [20.5105, 54.7055], createdBy: 'system', status: 'approved' },
+  { id: 1004, name: 'Точка кипения — Калининград', address: 'ул. Канта, 3, Калининград', category: 'wifi', tags: ['Wi-Fi', 'Розетки', 'Скидка студентам'], coords: [20.4995, 54.7205], createdBy: 'system', status: 'approved' },
+  { id: 1005, name: 'Столовая КГТУ', address: 'Советский пр-т, 1, Калининград', category: 'food', tags: ['Скидка студентам', 'Быстро'], coords: [20.5050, 54.7150], createdBy: 'system', status: 'approved' }
+];
 
-    // Демо-данные (используются если Supabase не подключен)
-    const DEMO_PLACES = [
-      { id: 1001, name: 'Научная библиотека БФУ', address: 'ул. Чернышевского, 2, Калининград', category: 'study', tags: ['Тихо', 'Wi-Fi', 'Розетки'], latitude: 54.7110, longitude: 20.5130 },
-      { id: 1002, name: 'Кофейня «Кофеин»', address: 'Ленинский пр-т, 26, Калининград', category: 'food', tags: ['Wi-Fi', 'Розетки', 'Скидка 10%'], latitude: 54.7009, longitude: 20.5132 },
-      { id: 1003, name: 'Остров Канта (Кампус)', address: 'Остров Октябрьский, Калининград', category: 'study', tags: ['Тихо', 'Wi-Fi', 'Вид на собор'], latitude: 54.7055, longitude: 20.5105 },
-      { id: 1004, name: 'Точка кипения', address: 'ул. Канта, 3, Калининград', category: 'wifi', tags: ['Wi-Fi', 'Розетки', 'Скидка студентам'], latitude: 54.7205, longitude: 20.4995 },
-      { id: 1005, name: 'Столовая КГТУ', address: 'Советский пр-т, 1, Калининград', category: 'food', tags: ['Скидка студентам', 'Быстро'], latitude: 54.7150, longitude: 20.5050 }
-    ];
+let currentUser = null;
+let favorites = JSON.parse(localStorage.getItem('sm_favorites') || '[]');
+let points = parseInt(localStorage.getItem('sm_points') || '0');
+let userPlaces = JSON.parse(localStorage.getItem('sm_userPlaces') || '[]');
+let reviews = JSON.parse(localStorage.getItem('sm_reviews') || '{}');
+let map = null;
+let markers = [];
+let currentPlace = null;
+let isAddMode = false;
+let pendingCoords = null;
 
-    // ============================================
-    // УТИЛИТЫ
-    // ============================================
-    const $ = id => document.getElementById(id);
+const $ = id => document.getElementById(id);
+function on(id, evt, fn) { const el = $(id); if (el) el.addEventListener(evt, fn); }
+function safeSetText(id, text) { const el = $(id); if (el) el.textContent = text; }
+function safeSetValue(id, value) { const el = $(id); if (el) el.value = value; }
 
-    function showToast(msg) {
-      const t = $('toast');
-      if (!t) return;
-      t.textContent = msg;
-      t.classList.add('show');
-      clearTimeout(t._timer);
-      t._timer = setTimeout(() => t.classList.remove('show'), 2500);
-    }
+function showToast(msg) {
+  const t = $('toast'); if (!t) return;
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(t._timer);
+  t._timer = setTimeout(() => t.classList.remove('show'), 2500);
+}
 
-    function updateDbStatus(connected, text) {
-      const el = $('db-status');
-      if (!el) return;
-      el.className = 'db-status ' + (connected ? 'connected' : 'disconnected');
-      el.textContent = text;
-    }
+function showScreen(name) {
+  document.querySelectorAll('.screen').forEach(s => { s.classList.remove('active'); s.classList.remove('auth-mode'); });
+  const screen = $('screen-' + name); if (!screen) return;
+  screen.classList.add('active');
+  if (name === 'auth') screen.classList.add('auth-mode');
+  window.scrollTo(0, 0);
+  if (name === 'map' && map) setTimeout(() => map.resize(), 50);
+}
 
-    // ============================================
-    // ПОДКЛЮЧЕНИЕ К SUPABASE
-    // ============================================
-    async function initSupabase() {
-      // Проверяем что ключи настроены
-      if (SUPABASE_URL === 'https://YOUR_PROJECT_ID.supabase.co' || SUPABASE_KEY === 'YOUR_ANON_KEY') {
-        console.log('⚠️ Supabase не настроен. Используем демо-данные.');
-        updateDbStatus(false, '⚠️ Демо-режим (настрой Supabase)');
-        isSupabaseConnected = false;
-        return;
-      }
+function showView(name) {
+  document.querySelectorAll('.form-view').forEach(v => v.classList.remove('active'));
+  const view = $('view-' + name); if (view) view.classList.add('active');
+}
 
-      try {
-        supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+document.querySelectorAll('[data-switch]').forEach(link => {
+  link.addEventListener('click', e => { e.preventDefault(); showView(link.dataset.switch); });
+});
 
-        // Проверяем подключение
-        const { data, error } = await supabaseClient.from('places').select('id').limit(1);
+// ===== АВТОРИЗАЦИЯ =====
+const isEmail = v => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+function setError(inputId, errId, msg) {
+  const input = $(inputId); const err = $(errId);
+  if (input) input.classList.toggle('error', !!msg);
+  if (err) err.textContent = msg || '';
+}
 
-        if (error) {
-          console.error('❌ Ошибка подключения:', error);
-          updateDbStatus(false, '❌ Ошибка БД');
-          isSupabaseConnected = false;
-          return;
+on('form-signup', 'submit', e => {
+  e.preventDefault();
+  const name = $('signup-name').value.trim();
+  const email = $('signup-email').value.trim();
+  const p1 = $('signup-password').value;
+  const p2 = $('signup-password2').value;
+  let ok = true;
+  setError('signup-name', 'err-signup-name', name.length < 2 ? 'Введи имя' : ''); if (name.length < 2) ok = false;
+  setError('signup-email', 'err-signup-email', !isEmail(email) ? 'Некорректная почта' : ''); if (!isEmail(email)) ok = false;
+  setError('signup-password', 'err-signup-password', p1.length < 6 ? 'Минимум 6 символов' : ''); if (p1.length < 6) ok = false;
+  setError('signup-password2', 'err-signup-password2', p1 !== p2 ? 'Пароли не совпадают' : ''); if (p1 !== p2) ok = false;
+  if (!ok) return;
+  const users = JSON.parse(localStorage.getItem('sm_users') || '{}');
+  if (users[email]) { setError('signup-email', 'err-signup-email', 'Эта почта уже зарегистрирована'); return; }
+  users[email] = { name, password: p1, uni: '', course: '1 курс', city: 'Калининград', createdAt: Date.now(), role: 'student' };
+  localStorage.setItem('sm_users', JSON.stringify(users));
+  doLogin(name, email);
+});
+
+on('form-login', 'submit', e => {
+  e.preventDefault();
+  const emailInput = $('login-email').value.trim();
+  const pass = $('login-password').value;
+  const email = emailInput || 'student@studmap.ru';
+  const users = JSON.parse(localStorage.getItem('sm_users') || '{}');
+  const user = users[email];
+  if (user && pass && user.password !== pass) { setError('login-password', 'err-login-password', 'Неверный пароль'); return; }
+  const name = user ? user.name : (emailInput ? emailInput.split('@')[0] : 'Студент');
+  if (!user) { users[email] = { name, password: pass || '', uni: '', course: '1 курс', city: 'Калининград', createdAt: Date.now(), role: 'student' }; localStorage.setItem('sm_users', JSON.stringify(users)); }
+  doLogin(name, email);
+});
+
+function doLogin(name, email) {
+  currentUser = { name, email, role: 'student' };
+  localStorage.setItem('sm_current', email);
+  updateUI();
+  showScreen('map');
+  setTimeout(() => initMap(), 100);
+  showToast('Добро пожаловать, ' + name + '!');
+}
+
+function updateUI() {
+  if (!currentUser) return;
+  const letter = currentUser.name.charAt(0).toUpperCase();
+  ['map-avatar', 'profile-avatar'].forEach(id => { const el = $(id); if (el) el.textContent = letter; });
+  safeSetText('map-name', currentUser.name);
+  safeSetText('profile-name', currentUser.name);
+  const users = JSON.parse(localStorage.getItem('sm_users') || '{}');
+  const user = users[currentUser.email] || {};
+  safeSetText('profile-uni', user.uni ? user.uni + ' · ' + (user.course || '1 курс') : 'Университет не указан');
+  safeSetText('map-points-value', points);
+  safeSetText('stat-points', points);
+  safeSetText('stat-favorites', favorites.length);
+  safeSetText('stat-places', userPlaces.filter(p => p.status === 'approved').length);
+  safeSetText('fav-count', favorites.length);
+  const days = Math.max(1, Math.floor((Date.now() - (user.createdAt || Date.now())) / 86400000));
+  safeSetText('stat-days', days);
+}
+
+// ===== КАРТА =====
+function getAllPlaces() { return [...DEFAULT_PLACES, ...userPlaces.filter(p => p.status === 'approved')]; }
+function getPlaceRating(placeId) { const r = reviews[placeId] || []; if (r.length === 0) return '5.0'; return (r.reduce((s, x) => s + x.rating, 0) / r.length).toFixed(1); }
+function getPlaceReviewsCount(placeId) { return (reviews[placeId] || []).length; }
+
+function getCategoryIcon(category) {
+  const icons = {
+    food: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8h1a4 4 0 010 8h-1"/><path d="M2 8h16v9a4 4 0 01-4 4H6a4 4 0 01-4-4V8z"/></svg>',
+    study: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg>',
+    wifi: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0114.08 0"/><path d="M1.42 9a16 16 0 0121.16 0"/><path d="M8.53 16.11a6 6 0 016.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>',
+    other: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z"/><circle cx="12" cy="10" r="3"/></svg>'
+  };
+  return icons[category] || icons.other;
+}
+
+function initMap() {
+  if (map) return;
+  if (typeof maplibregl === 'undefined') { showToast('Библиотека карты не загрузилась'); return; }
+
+  map = new maplibregl.Map({
+    container: 'map',
+    style: {
+      version: 8,
+      sources: {
+        'carto-dark': {
+          type: 'raster',
+          tiles: [
+            'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+            'https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+            'https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png'
+          ],
+          tileSize: 256,
+          attribution: '© CARTO © OpenStreetMap'
         }
+      },
+      layers: [{ id: 'carto-dark-layer', type: 'raster', source: 'carto-dark' }]
+    },
+    center: [20.5111, 54.7203],
+    zoom: 13
+  });
 
-        console.log('✅ Supabase подключен!');
-        updateDbStatus(true, '✅ БД подключена');
-        isSupabaseConnected = true;
-      } catch (err) {
-        console.error('❌ Критическая ошибка:', err);
-        updateDbStatus(false, '❌ Ошибка подключения');
-        isSupabaseConnected = false;
-      }
-    }
+  map.addControl(new maplibregl.NavigationControl(), 'top-right');
+  map.on('load', () => { renderPlacemarks(); });
+  map.on('click', e => {
+    if (!isAddMode) return;
+    pendingCoords = [e.lngLat.lng, e.lngLat.lat];
+    $('modal-add-point').classList.add('active');
+  });
+}
 
-    // ============================================
-    // ЗАГРУЗКА МЕСТ ИЗ БД
-    // ============================================
-    async function loadPlaces() {
-      if (!isSupabaseConnected) {
-        console.log('📦 Используем демо-данные');
-        return DEMO_PLACES;
-      }
+function renderPlacemarks() {
+  if (!map) return;
+  markers.forEach(m => m.remove()); markers = [];
+  getAllPlaces().forEach(place => {
+    const el = document.createElement('div');
+    el.className = 'custom-marker';
+    el.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z"/><circle cx="12" cy="10" r="3"/></svg>';
+    const marker = new maplibregl.Marker({ element: el }).setLngLat(place.coords).addTo(map);
+    el.addEventListener('click', e => { e.stopPropagation(); openPlacePanel(place); });
+    markers.push(marker);
+  });
+}
 
-      try {
-        const { data, error } = await supabaseClient
-          .from('places')
-          .select('*')
-          .eq('status', 'approved')
-          .order('id');
+// ===== ПОИСК =====
+const searchInput = $('map-search-input');
+const searchResults = $('search-results');
+let searchTimeout = null;
 
-        if (error) {
-          console.error('❌ Ошибка загрузки мест:', error);
-          return DEMO_PLACES;
-        }
+function performSearch(query) {
+  if (!searchResults) return;
+  if (query.length < 2) { searchResults.classList.remove('active'); return; }
+  const q = query.toLowerCase();
+  const results = getAllPlaces().filter(p => p.name.toLowerCase().includes(q) || (p.address && p.address.toLowerCase().includes(q)));
+  if (results.length === 0) { searchResults.innerHTML = '<div class="search-empty">Ничего не найдено</div>'; searchResults.classList.add('active'); return; }
+  searchResults.innerHTML = '';
+  results.forEach(place => {
+    const item = document.createElement('div'); item.className = 'search-result-item';
+    item.innerHTML = '<div class="search-result-icon">' + getCategoryIcon(place.category) + '</div><div class="search-result-info"><div class="search-result-name">' + place.name + '</div><div class="search-result-address">' + (place.address || '') + '</div></div><div class="search-result-rating">★ ' + getPlaceRating(place.id) + '</div>';
+    item.addEventListener('click', () => { searchResults.classList.remove('active'); searchInput.value = ''; if (map) { map.flyTo({ center: place.coords, zoom: 15, duration: 1000 }); setTimeout(() => openPlacePanel(place), 500); } });
+    searchResults.appendChild(item);
+  });
+  searchResults.classList.add('active');
+}
 
-        console.log('✅ Загружено мест:', data.length);
-        return data;
-      } catch (err) {
-        console.error('❌ Ошибка:', err);
-        return DEMO_PLACES;
-      }
-    }
+if (searchInput) {
+  searchInput.addEventListener('input', () => { clearTimeout(searchTimeout); const q = searchInput.value.trim(); if (q.length < 2) { searchResults.classList.remove('active'); return; } searchTimeout = setTimeout(() => performSearch(q), 300); });
+}
+document.addEventListener('click', e => { if (!e.target.closest('.map-search') && searchResults) searchResults.classList.remove('active'); });
 
-    // ============================================
-    // ИНИЦИАЛИЗАЦИЯ КАРТЫ
-    // ============================================
-    function initMap() {
-      if (typeof maplibregl === 'undefined') {
-        $('loading-status').style.display = 'none';
-        $('loading-error').style.display = 'block';
-        return;
-      }
+// ===== ПАНЕЛЬ МЕСТА =====
+function openPlacePanel(place) {
+  currentPlace = place;
+  safeSetText('place-name', place.name);
+  safeSetText('place-rating', getPlaceRating(place.id));
+  safeSetText('place-reviews', getPlaceReviewsCount(place.id) + ' отзывов');
+  safeSetText('place-address', place.address || 'Адрес не указан');
+  safeSetText('reviews-count', getPlaceReviewsCount(place.id) + ' отзывов');
+  const tagsEl = $('place-tags'); if (tagsEl) { tagsEl.innerHTML = ''; (place.tags || []).forEach(t => { const s = document.createElement('span'); s.className = 'place-tag'; s.textContent = t; tagsEl.appendChild(s); }); }
+  const favBtn = $('btn-fav-place');
+  if (favBtn) { if (favorites.indexOf(place.id) > -1) { favBtn.classList.add('active'); favBtn.querySelector('svg').setAttribute('fill', 'currentColor'); } else { favBtn.classList.remove('active'); favBtn.querySelector('svg').setAttribute('fill', 'none'); } }
+  const placeReviews = reviews[place.id] || [];
+  const list = $('reviews-list');
+  if (placeReviews.length === 0) { list.innerHTML = '<div class="no-reviews">Пока нет отзывов. Будь первым!</div>'; }
+  else { list.innerHTML = ''; placeReviews.slice().reverse().forEach(r => { const item = document.createElement('div'); item.className = 'review-item'; let stars = ''; for (let i = 1; i <= 5; i++) stars += '<span class="' + (i <= r.rating ? 'filled' : 'empty') + '">★</span>'; item.innerHTML = '<div class="review-header"><div class="review-author">' + r.author + '</div><div class="review-date">' + new Date(r.date).toLocaleDateString('ru-RU') + '</div></div><div class="review-stars">' + stars + '</div><div class="review-text">' + r.text + '</div>'; list.appendChild(item); }); }
+  $('place-panel').classList.add('active');
+  if (map && place.coords) map.flyTo({ center: place.coords, zoom: 15, duration: 400 });
+}
 
-      $('loading-status').textContent = 'Инициализация карты...';
+on('btn-route', 'click', () => { if (!currentPlace || !currentPlace.coords) return; const [lng, lat] = currentPlace.coords; window.open('https://yandex.ru/maps/?rtext=~' + lat + ',' + lng + '&rtt=auto', '_blank'); });
 
-      map = new maplibregl.Map({
-        container: 'map',
-        style: {
-          version: 8,
-          sources: {
-            'carto-dark': {
-              type: 'raster',
-              tiles: [
-                'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
-                'https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
-                'https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png'
-              ],
-              tileSize: 256,
-              attribution: '© <a href="https://carto.com/">CARTO</a> © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-            }
-          },
-          layers: [{ id: 'carto-dark-layer', type: 'raster', source: 'carto-dark' }]
-        },
-        center: [20.5111, 54.7203],
-        zoom: 13
-      });
+on('btn-fav-place', 'click', () => {
+  if (!currentPlace) return;
+  const idx = favorites.indexOf(currentPlace.id);
+  if (idx > -1) { favorites.splice(idx, 1); showToast('Удалено из избранного'); }
+  else { favorites.push(currentPlace.id); points += 5; localStorage.setItem('sm_points', points); showToast('+5 баллов'); }
+  localStorage.setItem('sm_favorites', JSON.stringify(favorites));
+  updateUI();
+  openPlacePanel(currentPlace);
+});
 
-      map.addControl(new maplibregl.NavigationControl(), 'top-right');
+// ===== ИЗБРАННОЕ =====
+on('btn-favorites', 'click', () => {
+  const list = $('favorites-list'); if (!list) return;
+  const favPlaces = getAllPlaces().filter(p => favorites.indexOf(p.id) > -1);
+  if (favPlaces.length === 0) { list.innerHTML = '<div class="no-reviews">Пока ничего не добавлено.</div>'; }
+  else { list.innerHTML = ''; favPlaces.forEach(p => { const item = document.createElement('div'); item.className = 'search-result-item'; item.style.borderRadius = '10px'; item.style.marginBottom = '8px'; item.innerHTML = '<div class="search-result-icon">' + getCategoryIcon(p.category) + '</div><div class="search-result-info"><div class="search-result-name">' + p.name + '</div><div class="search-result-address">' + (p.address || '') + '</div></div><div class="search-result-rating">★ ' + getPlaceRating(p.id) + '</div>'; item.addEventListener('click', () => { $('modal-favorites').classList.remove('active'); if (map) { map.flyTo({ center: p.coords, zoom: 15, duration: 1000 }); setTimeout(() => openPlacePanel(p), 500); } }); list.appendChild(item); }); }
+  $('modal-favorites').classList.add('active');
+});
 
-      map.on('load', async () => {
-        console.log('✅ Карта загружена');
-        $('loading-status').textContent = 'Загрузка мест...';
+// ===== ДОБАВЛЕНИЕ ТОЧКИ =====
+on('btn-add-point', 'click', () => {
+  isAddMode = !isAddMode;
+  $('btn-add-point').classList.toggle('active', isAddMode);
+  if (isAddMode) { showToast('Кликни по карте'); document.body.style.cursor = 'crosshair'; }
+  else { document.body.style.cursor = 'default'; }
+});
 
-        // Инициализируем Supabase
-        await initSupabase();
+on('btn-save-point', 'click', () => {
+  const name = $('add-point-name').value.trim();
+  const address = $('add-point-address').value.trim();
+  const category = $('add-point-category').value;
+  if (!name || !address || !pendingCoords) { showToast('Заполни все поля и кликни по карте'); return; }
+  const place = { id: Date.now(), name, address, category, tags: [], coords: pendingCoords, createdBy: currentUser.email, status: 'pending' };
+  userPlaces.push(place);
+  localStorage.setItem('sm_userPlaces', JSON.stringify(userPlaces));
+  $('modal-add-point').classList.remove('active');
+  safeSetValue('add-point-name', ''); safeSetValue('add-point-address', '');
+  isAddMode = false; pendingCoords = null;
+  $('btn-add-point').classList.remove('active');
+  document.body.style.cursor = 'default';
+  showToast('Заявка отправлена!');
+});
 
-        // Загружаем места
-        const places = await loadPlaces();
+// ===== ЗАКРЫТИЕ МОДАЛОК =====
+document.querySelectorAll('[data-close]').forEach(btn => {
+  btn.addEventListener('click', () => { $(btn.dataset.close).classList.remove('active'); isAddMode = false; pendingCoords = null; $('btn-add-point').classList.remove('active'); document.body.style.cursor = 'default'; });
+});
+document.querySelectorAll('.modal-overlay').forEach(o => {
+  o.addEventListener('click', e => { if (e.target === o) { o.classList.remove('active'); isAddMode = false; pendingCoords = null; $('btn-add-point').classList.remove('active'); document.body.style.cursor = 'default'; } });
+});
 
-        // Добавляем маркеры
-        addMarkers(places);
+// ===== ПРОФИЛЬ =====
+on('btn-profile', 'click', () => { showScreen('profile'); updateUI(); });
+on('nav-map', 'click', () => showScreen('map'));
+on('btn-logout', 'click', () => { localStorage.removeItem('sm_current'); currentUser = null; showScreen('landing'); showToast('Вы вышли'); });
 
-        // Скрываем экран загрузки
-        setTimeout(() => {
-          $('loading-screen').style.display = 'none';
-          $('screen-map').classList.add('active');
-        }, 500);
-      });
-    }
+// ===== ЛЕНДИНГ =====
+on('nav-login', 'click', () => { showScreen('auth'); showView('login'); });
+on('nav-signup', 'click', () => { showScreen('auth'); showView('signup'); });
+on('hero-start', 'click', () => { showScreen('auth'); showView('signup'); });
+on('hero-map', 'click', () => { showScreen('auth'); showView('login'); });
+on('cta-start', 'click', () => { showScreen('auth'); showView('signup'); });
+on('cta-map', 'click', () => { showScreen('auth'); showView('login'); });
 
-    // ============================================
-    // МАРКЕРЫ
-    // ============================================
-    function addMarkers(places) {
-      markers.forEach(m => m.remove());
-      markers = [];
+// ===== FAQ =====
+document.querySelectorAll('.faq-q').forEach(q => {
+  q.addEventListener('click', () => { const item = q.parentElement; document.querySelectorAll('.faq-item.open').forEach(o => { if (o !== item) o.classList.remove('open'); }); item.classList.toggle('open'); });
+});
 
-      places.forEach(place => {
-        const el = document.createElement('div');
-        el.className = 'custom-marker';
-        el.textContent = getCategoryEmoji(place.category);
+// ===== СЧЁТЧИКИ =====
+function animateCounter(el) {
+  const target = parseInt(el.dataset.count); const duration = 1500; const start = performance.now();
+  function tick(now) { const p = Math.min(1, (now - start) / duration); el.textContent = Math.floor(target * (1 - Math.pow(1 - p, 3))).toLocaleString('ru-RU'); if (p < 1) requestAnimationFrame(tick); else el.textContent = target.toLocaleString('ru-RU'); }
+  requestAnimationFrame(tick);
+}
+const obs = new IntersectionObserver(entries => { entries.forEach(e => { if (e.isIntersecting && !e.target._done) { e.target._done = true; animateCounter(e.target); } }); }, { threshold: 0.5 });
+document.querySelectorAll('.stat-num').forEach(el => obs.observe(el));
 
-        el.addEventListener('click', () => {
-          openPlacePanel(place);
-        });
+// ===== ПОДПИСКА =====
+on('newsletter-form', 'submit', e => { e.preventDefault(); const email = $('newsletter-email').value.trim(); if (!isEmail(email)) { showToast('Введи почту'); return; } safeSetValue('newsletter-email', ''); showToast('Вы подписаны!'); });
 
-        const marker = new maplibregl.Marker({ element: el })
-          .setLngLat([place.longitude, place.latitude])
-          .addTo(map);
+// ===== ФУТЕР =====
+const yearEl = $('footer-year'); if (yearEl) yearEl.textContent = new Date().getFullYear();
 
-        markers.push(marker);
-      });
-
-      console.log('📍 Добавлено маркеров:', places.length);
-    }
-
-    function getCategoryEmoji(category) {
-      const emojis = { food: '🍽️', study: '📚', wifi: '📶', other: '📍' };
-      return emojis[category] || '📍';
-    }
-
-    // ============================================
-    // ПАНЕЛЬ МЕСТА
-    // ============================================
-    function openPlacePanel(place) {
-      currentPlace = place;
-
-      $('place-name').textContent = place.name;
-      $('place-address').textContent = place.address || 'Адрес не указан';
-      $('place-rating').textContent = '5.0';
-      $('place-reviews').textContent = '0 отзывов';
-      $('reviews-count').textContent = '0 отзывов';
-
-      const tagsEl = $('place-tags');
-      tagsEl.innerHTML = '';
-      (place.tags || []).forEach(tag => {
-        const s = document.createElement('span');
-        s.className = 'place-tag';
-        s.textContent = tag;
-        tagsEl.appendChild(s);
-      });
-
-      $('reviews-list').innerHTML = '<div class="no-reviews">Пока нет отзывов. Будь первым!</div>';
-
-      $('place-panel').classList.add('active');
-      map.flyTo({ center: [place.longitude, place.latitude], zoom: 15, duration: 800 });
-    }
-
-    // Маршрут
-    $('btn-route').addEventListener('click', () => {
-      if (!currentPlace) return;
-      const lat = currentPlace.latitude;
-      const lng = currentPlace.longitude;
-      window.open('https://yandex.ru/maps/?rtext=~' + lat + ',' + lng + '&rtt=auto', '_blank');
-    });
-
-    // ============================================
-    // ЗАПУСК
-    // ============================================
-    window.addEventListener('load', () => {
-      setTimeout(initMap, 300);
-    });
+// ===== АВТОВХОД =====
+window.addEventListener('DOMContentLoaded', () => {
+  const current = localStorage.getItem('sm_current');
+  if (current) {
+    const users = JSON.parse(localStorage.getItem('sm_users') || '{}');
+    if (users[current]) { currentUser = { name: users[current].name, email: current, role: users[current].role || 'student' }; updateUI(); showScreen('map'); setTimeout(() => initMap(), 100); return; }
+  }
+  showScreen('landing');
+});
   </script>
 </body>
 </html>

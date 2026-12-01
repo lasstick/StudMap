@@ -844,7 +844,7 @@ a { color: inherit; text-decoration: none; }
     </div>
   </section>
 
-  <div class="modal-overlay" id="modal-add-point"><div class="modal"><div class="modal-header"><div><div class="modal-title">Добавить место</div><div class="modal-subtitle">Точка отправится на модерацию</div></div><button class="modal-close" data-close="modal-add-point">×</button></div><div class="modal-body"><div class="field"><label>Название</label><input type="text" id="add-point-name" placeholder="Кофейня «Кофеин»" /></div><div class="field"><label>Адрес</label><input type="text" id="add-point-address" placeholder="Ленинский пр-т, 26" /></div><div class="field"><label>Категория</label><select id="add-point-category"><option value="food">Еда / Кафе</option><option value="study">Учёба / Библиотека</option><option value="wifi">Место с Wi-Fi</option><option value="other">Другое</option></select></div></div><div class="modal-footer"><button class="btn-primary" id="btn-save-point">Отправить</button></div></div></div>
+  <div class="modal-overlay" id="modal-add-point"><div class="modal"><div class="modal-header"><div><div class="modal-title">Добавить место</div><div class="modal-subtitle">Точка отправится на модерацию</div></div><button class="modal-close" data-close="modal-add-point">×</button></div><div class="modal-body"><div class="field"><label>Название</label><input type="text" id="add-point-name" placeholder="Кофейня «Кофеин»" /></div><div class="field"><label>Адрес</label><input type="text" id="add-point-address" placeholder="Ленинский пр-т, 26" /></div><div class="field"><label>Категория</label><select id="add-point-category"><option value="food">Еда / Кафе</option><option value="study">Учёба / Библиотека</option><option value="wifi">Место с Wi-Fi</option><option value="other">Другое</option></select></div><div id="add-point-coords" style="margin-top:12px;padding:10px 12px;border-radius:10px;background:#0f1320;border:1px dashed #26304a;color:#9ca3af;font-size:12px;">Точка не выбрана. Кликните по карте.</div></div><div class="modal-footer"><button class="btn-primary" id="btn-save-point">Отправить</button></div></div></div>
 
   <div class="modal-overlay" id="modal-favorites"><div class="modal wide"><div class="modal-header"><div><div class="modal-title">❤️ Избранные места</div></div><button class="modal-close" data-close="modal-favorites">×</button></div><div class="modal-body"><div id="favorites-list"></div></div></div></div>
 
@@ -888,6 +888,7 @@ let isAddMode = false;
 let pendingCoords = null;
 let pendingPlaces = [];
 let movingPlaceId = null;
+let pendingMarker = null; // {lng,lat} for add/move preview
 
 function sbEnabled() { return !!supabaseClient; }
 function requireSb() { if (!sbEnabled()) { showToast('Настрой Supabase: вставь SUPABASE_URL и SUPABASE_ANON_KEY в index.html'); return false; } return true; }
@@ -991,6 +992,8 @@ async function loadPlaces() {
   if (error) { console.error('loadPlaces', error); places = DEFAULT_PLACES.map(normalizePlace); return; }
   const dbPlaces = (data || []).map(normalizePlace);
   places = dbPlaces.filter(p => p.status === 'approved' || p.created_by === currentUser?.id || currentUser?.role === 'admin');
+  // Не показываем pending как обычные маркеры - для админа они рисуются фантомным слоем
+  // (но оставляем в массиве для поиска/истории при необходимости)
   if (places.filter(p => p.status === 'approved').length === 0) places = [...DEFAULT_PLACES.map(normalizePlace), ...places];
 }
 
@@ -1187,19 +1190,32 @@ function initMap() {
     const msg = (e && e.error && e.error.message) ? e.error.message : '';
     if (msg && !map._tileErrorShown) { map._tileErrorShown = true; showToast('Ошибка загрузки карты. Проверьте интернет/консоль.'); }
   });
-  map.on('style.load', () => {
+  map.on('style.load', async () => {
     applyStudMapTheme();
+    if (currentUser && currentUser.role === 'admin') await loadPendingPlaces();
     renderPlacemarks();
   });
   map.on('click', async e => {
     if (movingPlaceId) {
+      pendingMarker = { lng: e.lngLat.lng, lat: e.lngLat.lat };
+      renderPlacemarks();
       await saveMovedPlace(movingPlaceId, [e.lngLat.lng, e.lngLat.lat]);
       return;
     }
     if (!isAddMode) return;
     pendingCoords = [e.lngLat.lng, e.lngLat.lat];
+    pendingMarker = { lng: e.lngLat.lng, lat: e.lngLat.lat };
+    renderPlacemarks();
+    updateAddPointCoordsUI();
     $('modal-add-point').classList.add('active');
+    showToast('Точка выбрана на карте');
   });
+}
+
+function getPendingPlacesForAdmin() {
+  if (!currentUser || currentUser.role !== 'admin') return [];
+  const approvedIds = new Set(places.filter(p => p.status === 'approved').map(p => String(p.id)));
+  return (pendingPlaces || []).filter(p => p.status === 'pending' && !approvedIds.has(String(p.id)));
 }
 
 function renderPlacemarks() {
@@ -1214,12 +1230,33 @@ function renderPlacemarks() {
     features: placesData.map(place => ({
       type: 'Feature',
       geometry: { type: 'Point', coordinates: place.coords },
-      properties: { id: place.id, name: place.name, category: place.category }
+      properties: { id: place.id, name: place.name, category: place.category, kind: 'approved' }
     }))
+  };
+
+  const pendingData = getPendingPlacesForAdmin();
+  const pendingGeojson = {
+    type: 'FeatureCollection',
+    features: pendingData.map(place => ({
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: place.coords },
+      properties: { id: place.id, name: place.name, category: place.category, kind: 'pending' }
+    }))
+  };
+
+  const selectedGeojson = {
+    type: 'FeatureCollection',
+    features: (pendingMarker && typeof pendingMarker.lng === 'number') ? [{
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: [pendingMarker.lng, pendingMarker.lat] },
+      properties: {}
+    }] : []
   };
 
   if (map.getSource('places')) {
     map.getSource('places').setData(geojson);
+    if (map.getSource('pending-places')) map.getSource('pending-places').setData(pendingGeojson);
+    if (map.getSource('selected-point')) map.getSource('selected-point').setData(selectedGeojson);
     return;
   }
 
@@ -1228,6 +1265,8 @@ function renderPlacemarks() {
   }
 
   map.addSource('places', { type: 'geojson', data: geojson });
+  map.addSource('pending-places', { type: 'geojson', data: pendingGeojson });
+  map.addSource('selected-point', { type: 'geojson', data: selectedGeojson });
 
   map.addLayer({
     id: 'places-layer',
@@ -1237,6 +1276,52 @@ function renderPlacemarks() {
       'icon-image': 'marker-icon',
       'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.5, 15, 1, 20, 1.5],
       'icon-allow-overlap': true
+    }
+  });
+
+  map.addLayer({
+    id: 'pending-places-halo',
+    type: 'circle',
+    source: 'pending-places',
+    paint: {
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 7, 15, 11, 20, 15],
+      'circle-color': 'rgba(255, 196, 0, 0.22)',
+      'circle-stroke-color': 'rgba(255, 196, 0, 0.95)',
+      'circle-stroke-width': 2
+    }
+  });
+  map.addLayer({
+    id: 'pending-places-layer',
+    type: 'circle',
+    source: 'pending-places',
+    paint: {
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 3, 15, 5, 20, 7],
+      'circle-color': '#FFC400',
+      'circle-stroke-color': '#0a0e1a',
+      'circle-stroke-width': 1.5
+    }
+  });
+
+  map.addLayer({
+    id: 'selected-point-halo',
+    type: 'circle',
+    source: 'selected-point',
+    paint: {
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 8, 15, 13, 20, 18],
+      'circle-color': 'rgba(223,255,0,0.18)',
+      'circle-stroke-color': 'rgba(223,255,0,0.95)',
+      'circle-stroke-width': 2
+    }
+  });
+  map.addLayer({
+    id: 'selected-point-layer',
+    type: 'circle',
+    source: 'selected-point',
+    paint: {
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 4, 15, 6, 20, 8],
+      'circle-color': '#DFFF00',
+      'circle-stroke-color': '#0a0e1a',
+      'circle-stroke-width': 2
     }
   });
 
@@ -1251,7 +1336,26 @@ function renderPlacemarks() {
   });
 
   map.on('mouseenter', 'places-layer', () => { map.getCanvas().style.cursor = 'pointer'; });
-  map.on('mouseleave', 'places-layer', () => { map.getCanvas().style.cursor = ''; });
+  map.on('mouseleave', 'places-layer', () => { map.getCanvas().style.cursor = isAddMode || movingPlaceId ? 'crosshair' : ''; });
+
+  map.on('click', 'pending-places-layer', (e) => {
+    if (!currentUser || currentUser.role !== 'admin') return;
+    const feature = e.features && e.features[0];
+    if (!feature) return;
+    const id = feature.properties.id;
+    const place = (pendingPlaces || []).find(p => String(p.id) === String(id)) || getAllPlaces().find(p => String(p.id) === String(id));
+    if (place) openPendingPlacePanel(place);
+  });
+  map.on('mouseenter', 'pending-places-layer', () => { map.getCanvas().style.cursor = 'pointer'; });
+  map.on('mouseleave', 'pending-places-layer', () => { map.getCanvas().style.cursor = isAddMode || movingPlaceId ? 'crosshair' : ''; });
+  map.on('click', 'pending-places-halo', (e) => {
+    if (!currentUser || currentUser.role !== 'admin') return;
+    const feature = e.features && e.features[0];
+    if (!feature) return;
+    const id = feature.properties.id;
+    const place = (pendingPlaces || []).find(p => String(p.id) === String(id));
+    if (place) openPendingPlacePanel(place);
+  });
 }
 
 function createMarkerIcon() {
@@ -1312,10 +1416,21 @@ function openPlacePanel(place) {
   const adminActions = $('admin-place-actions');
   const moveHint = $('move-place-hint');
   const isAdmin = currentUser && currentUser.role === 'admin';
-  if (adminActions) adminActions.style.display = isAdmin ? 'flex' : 'none';
-  if (moveHint) moveHint.style.display = (isAdmin && movingPlaceId === place.id) ? 'block' : 'none';
-  const moveBtn = $('btn-move-place');
-  if (moveBtn) moveBtn.textContent = (movingPlaceId === place.id) ? 'Отменить перенос' : 'Переместить';
+  const isPending = place.status === 'pending';
+  if (adminActions) {
+    adminActions.style.display = isAdmin ? 'flex' : 'none';
+    if (isAdmin && !isPending) {
+      adminActions.innerHTML = '<button class="btn-secondary" id="btn-move-place" style="flex:1;padding:10px;font-size:13px;">' + (movingPlaceId === place.id ? 'Отменить перенос' : 'Переместить') + '</button><button class="btn-secondary" id="btn-delete-place" style="flex:1;padding:10px;font-size:13px;border-color:#5a2230;color:#ff8ea0;">Удалить</button>';
+      const mv = $('btn-move-place'); const dl = $('btn-delete-place');
+      if (mv) mv.addEventListener('click', () => { if (currentPlace) setMoveMode(currentPlace.id); });
+      if (dl) dl.addEventListener('click', async () => { if (currentPlace) await deletePlace(currentPlace.id); });
+    }
+  }
+  if (moveHint) {
+    moveHint.style.display = (isAdmin && (movingPlaceId === place.id || isPending)) ? 'block' : 'none';
+    if (isAdmin && isPending) moveHint.textContent = 'Это предложенная точка (фантом). Одобрите или отклоните её.';
+    else if (isAdmin && movingPlaceId === place.id) moveHint.textContent = 'Режим перемещения: кликните по карте, чтобы поставить точку в новое место.';
+  }
   const placeReviews = reviews[place.id] || [];
   const list = $('reviews-list');
   if (placeReviews.length === 0) { list.innerHTML = '<div class="no-reviews">Пока нет отзывов. Будь первым!</div>'; }
@@ -1360,6 +1475,7 @@ async function saveMovedPlace(placeId, coords) {
   const idx = places.findIndex(p => p.id === placeId);
   if (idx > -1) { places[idx].lat = coords[1]; places[idx].lng = coords[0]; places[idx].coords = coords; }
   movingPlaceId = null;
+  pendingMarker = null;
   document.body.style.cursor = 'default';
   renderPlacemarks();
   if (currentPlace && currentPlace.id === placeId) { currentPlace = places[idx]; openPlacePanel(currentPlace); }
@@ -1380,14 +1496,28 @@ async function deletePlace(placeId) {
   showToast('Место удалено');
 }
 
-on('btn-move-place', 'click', () => { if (currentPlace) setMoveMode(currentPlace.id); });
-on('btn-delete-place', 'click', async () => { if (currentPlace) await deletePlace(currentPlace.id); });
-
 function closePlacePanel() {
   const panel = $('place-panel');
   if (panel) panel.classList.remove('active');
   movingPlaceId = null;
   document.body.style.cursor = isAddMode ? 'crosshair' : 'default';
+}
+
+function openPendingPlacePanel(place) {
+  const p = { ...place, status: 'pending' };
+  openPlacePanel(p);
+  const adminActions = $('admin-place-actions');
+  if (adminActions) {
+    adminActions.style.display = 'flex';
+    adminActions.innerHTML = `
+      <button class="btn-primary" id="btn-approve-pending" style="flex:1;padding:10px;font-size:13px;">Одобрить</button>
+      <button class="btn-secondary" id="btn-reject-pending" style="flex:1;padding:10px;font-size:13px;border-color:#5a2230;color:#ff8ea0;">Отклонить</button>
+    `;
+    const ap = $('btn-approve-pending');
+    const rp = $('btn-reject-pending');
+    if (ap) ap.addEventListener('click', async () => { await moderatePlace(place.id, 'approved'); closePlacePanel(); });
+    if (rp) rp.addEventListener('click', async () => { await moderatePlace(place.id, 'rejected'); closePlacePanel(); });
+  }
 }
 on('btn-close-place-panel', 'click', closePlacePanel);
 document.addEventListener('keydown', e => {
@@ -1408,6 +1538,7 @@ async function renderAdminPending() {
   const list = $('admin-pending-list'); if (!list) return;
   if (!currentUser || currentUser.role !== 'admin') { list.innerHTML = '<div class="no-reviews">Нет доступа</div>'; return; }
   await loadPendingPlaces();
+  renderPlacemarks();
   if (pendingPlaces.length === 0) { list.innerHTML = '<div class="no-reviews">Нет мест на модерации.</div>'; return; }
   list.innerHTML = '';
   pendingPlaces.forEach(p => {
@@ -1437,10 +1568,10 @@ async function moderatePlace(id, status) {
   if (!requireSb() || !currentUser || currentUser.role !== 'admin') return;
   const { error } = await supabaseClient.from('places').update({ status }).eq('id', id);
   if (error) { showToast('Ошибка модерации: ' + error.message); return; }
-  pendingPlaces = pendingPlaces.filter(p => p.id !== id);
-  const idx = places.findIndex(p => p.id === id);
+  pendingPlaces = pendingPlaces.filter(p => String(p.id) !== String(id));
+  const idx = places.findIndex(p => String(p.id) === String(id));
   if (idx > -1) places[idx].status = status;
-  if (status !== 'approved') places = places.filter(p => p.id !== id);
+  if (status !== 'approved') places = places.filter(p => String(p.id) !== String(id));
   renderPlacemarks();
   await renderAdminPending();
   showToast(status === 'approved' ? 'Место одобрено' : 'Место отклонено');
@@ -1451,15 +1582,24 @@ on('btn-admin', 'click', async () => { $('modal-admin').classList.add('active');
 // ===== ДОБАВЛЕНИЕ ТОЧКИ =====
 on('btn-add-point', 'click', () => {
   if (!currentUser) { showScreen('auth'); showView('login'); return; }
-  // Сразу открываем форму добавления
+  const modal = $('modal-add-point');
+  if (isAddMode && modal && !modal.classList.contains('active')) {
+    modal.classList.add('active');
+    return;
+  }
   isAddMode = true;
   pendingCoords = null;
+  pendingMarker = null;
+  renderPlacemarks();
   $('btn-add-point').classList.add('active');
   const sub = document.querySelector('#modal-add-point .modal-subtitle');
-  if (sub) sub.textContent = (currentUser.role === 'admin') ? 'Место будет добавлено сразу' : 'Точка отправится на модерацию. Кликни по карте, чтобы выбрать точку.';
-  $('modal-add-point').classList.add('active');
+  if (sub) sub.textContent = (currentUser.role === 'admin')
+    ? 'Выберите точку на карте, заполните форму и сохраните.'
+    : 'Выберите точку на карте, заполните форму — заявка уйдёт на модерацию.';
+  modal.classList.add('active');
   document.body.style.cursor = 'crosshair';
-  showToast(currentUser.role === 'admin' ? 'Заполни форму и добавь место' : 'Заполни форму и кликни по карте для точки');
+  updateAddPointCoordsUI();
+  showToast('Кликните по карте, чтобы выбрать точку');
 });
 
 on('btn-save-point', 'click', async () => {
@@ -1467,12 +1607,7 @@ on('btn-save-point', 'click', async () => {
   const address = $('add-point-address').value.trim();
   const category = $('add-point-category').value;
   if (!name || !address) { showToast('Заполни название и адрес'); return; }
-  if (!pendingCoords) {
-    // fallback: центр карты, чтобы не блокировать добавление
-    const c = map ? map.getCenter() : null;
-    if (c) pendingCoords = [c.lng, c.lat];
-  }
-  if (!pendingCoords) { showToast('Кликни по карте, чтобы выбрать место'); return; }
+  if (!pendingCoords) { showToast('Сначала кликни по карте, чтобы поставить точку'); return; }
   if (!requireSb() || !currentUser) { showToast('Сначала войди в аккаунт'); return; }
   const status = (currentUser.role === 'admin') ? 'approved' : 'pending';
   const payload = { name, address, category, tags: [], lat: pendingCoords[1], lng: pendingCoords[0], status, created_by: currentUser.id, created_by_email: currentUser.email };
@@ -1482,7 +1617,7 @@ on('btn-save-point', 'click', async () => {
   places.unshift(newPlace);
   $('modal-add-point').classList.remove('active');
   safeSetValue('add-point-name', ''); safeSetValue('add-point-address', '');
-  isAddMode = false; pendingCoords = null;
+  isAddMode = false; pendingCoords = null; pendingMarker = null;
   $('btn-add-point').classList.remove('active');
   document.body.style.cursor = 'default';
   renderPlacemarks();
@@ -1491,11 +1626,44 @@ on('btn-save-point', 'click', async () => {
 });
 
 // ===== ЗАКРЫТИЕ МОДАЛОК =====
+function updateAddPointCoordsUI() {
+  const el = $('add-point-coords');
+  if (!el) return;
+  if (pendingCoords) el.innerHTML = '<span style="color:#DFFF00;font-weight:600;">Точка выбрана:</span> ' + pendingCoords[1].toFixed(5) + ', ' + pendingCoords[0].toFixed(5);
+  else el.textContent = 'Точка не выбрана. Кликните по карте.';
+}
+
+function resetAddMode() {
+  isAddMode = false; pendingCoords = null; pendingMarker = null;
+  const btn = $('btn-add-point'); if (btn) btn.classList.remove('active');
+  document.body.style.cursor = movingPlaceId ? 'crosshair' : 'default';
+  updateAddPointCoordsUI();
+  renderPlacemarks();
+}
+
 document.querySelectorAll('[data-close]').forEach(btn => {
-  btn.addEventListener('click', () => { $(btn.dataset.close).classList.remove('active'); isAddMode = false; pendingCoords = null; movingPlaceId = null; $('btn-add-point').classList.remove('active'); document.body.style.cursor = 'default'; if (currentPlace) openPlacePanel(currentPlace); });
+  btn.addEventListener('click', () => {
+    const id = btn.dataset.close;
+    $(id).classList.remove('active');
+    if (id === 'modal-add-point') { resetAddMode(); }
+    else { movingPlaceId = null; document.body.style.cursor = isAddMode ? 'crosshair' : 'default'; }
+    if (currentPlace) openPlacePanel(currentPlace);
+  });
 });
 document.querySelectorAll('.modal-overlay').forEach(o => {
-  o.addEventListener('click', e => { if (e.target === o) { o.classList.remove('active'); isAddMode = false; pendingCoords = null; movingPlaceId = null; $('btn-add-point').classList.remove('active'); document.body.style.cursor = 'default'; if (currentPlace) openPlacePanel(currentPlace); } });
+  o.addEventListener('click', e => {
+    if (e.target !== o) return;
+    const id = o.id;
+    if (id === 'modal-add-point' && isAddMode) {
+      // Не теряем режим выбора точки: просто прячем форму, пользователь кликает по карте
+      o.classList.remove('active');
+      showToast('Кликните по карте для выбора точки, затем откройте форму через +');
+      return;
+    }
+    o.classList.remove('active');
+    if (id === 'modal-add-point') resetAddMode();
+    if (currentPlace) openPlacePanel(currentPlace);
+  });
 });
 
 // ===== ПРОФИЛЬ =====

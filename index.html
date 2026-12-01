@@ -400,6 +400,7 @@ a { color: inherit; text-decoration: none; }
 .maplibregl-ctrl-group button { background: transparent !important; }
 .maplibregl-ctrl-group button + button { border-top: 1px solid #1e2436 !important; }
 .maplibregl-ctrl-group button span { filter: brightness(0) invert(0.8) !important; }
+@media (max-width: 700px) { .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-bottom-left { bottom: 8px; } }
 
 .map-toolbar {
   position: fixed; top: 0; left: 0; right: 0; height: 60px;
@@ -445,7 +446,7 @@ a { color: inherit; text-decoration: none; }
 .place-panel-name { font-size: 22px; font-weight: 700; padding-right: 44px; line-height: 1.2; color: #fff; margin-bottom: 6px; }
 .place-panel-meta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #9ca3af; }
 .place-panel-rating { color: #DFFF00; font-weight: 600; }
-.place-panel-body { padding: 16px 20px 20px; max-height: calc(min(72vh, 640px) - 180px); overflow-y: auto; }
+.place-panel-body { padding: 16px 20px 20px; max-height: calc(min(72vh, 640px) - 180px); overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
 .place-panel-address { font-size: 13px; color: #9ca3af; margin-bottom: 12px; line-height: 1.4; }
 .place-panel-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 16px; }
 .place-tag { padding: 4px 10px; background: #0f1320; border: 1px solid #1e2436; border-radius: 12px; font-size: 11px; color: #9ca3af; }
@@ -520,6 +521,56 @@ a { color: inherit; text-decoration: none; }
   .place-panel { left: 12px; right: 12px; bottom: 12px; width: auto; max-height: 68vh; border-radius: 18px; }
   .section { padding: 40px 20px; }
   .footer-cols { grid-template-columns: 1fr 1fr; }
+  .map-profile-name { display: none; }
+}
+
+@media (max-width: 700px) {
+  .navbar { padding: 12px 14px; }
+  .nav-brand { font-size: 18px; }
+  .nav-brand-icon { width: 30px; height: 30px; }
+  .nav-actions { gap: 8px; }
+  .btn-nav { padding: 8px 12px; font-size: 12px; }
+  .hero-title { font-size: 30px; }
+  .hero-desc { font-size: 15px; }
+  .hero-buttons { flex-direction: column; align-items: stretch; }
+  .btn-wide { width: 100%; }
+  .map-toolbar { height: auto; padding: 10px 12px; gap: 10px; flex-wrap: wrap; }
+  .map-toolbar .nav-brand { order: 1; }
+  .map-actions { order: 2; margin-left: auto; gap: 8px; }
+  .map-search { order: 3; flex: 1 1 100%; max-width: none; margin: 0; }
+  .map-points { padding: 7px 10px; font-size: 12px; }
+  .map-btn { width: 38px; height: 38px; }
+  .map-profile { padding: 4px; border-radius: 12px; }
+  .place-panel { left: 10px; right: 10px; bottom: 10px; max-height: 62vh; }
+  .place-panel-header { padding: 16px 16px 12px; }
+  .place-panel-body { padding: 14px 16px 16px; max-height: calc(62vh - 170px); }
+  .place-panel-name { font-size: 20px; }
+  .place-panel-actions .btn-primary, .place-panel-actions .btn-secondary { min-height: 42px; }
+  .profile-container { padding: 20px 14px; }
+  .profile-header { padding: 20px; }
+  .profile-avatar { width: 72px; height: 72px; font-size: 28px; }
+  .profile-name { font-size: 22px; }
+  .stat-card { padding: 14px; }
+  .auth-card { padding: 28px 20px; margin: 12px; border-radius: 16px; }
+  .modal-overlay { padding: 10px; align-items: flex-end; }
+  .modal, .modal.wide { max-width: none; width: 100%; max-height: 88vh; border-radius: 18px 18px 14px 14px; }
+  .modal-header { padding: 18px 16px 0; }
+  .modal-body { padding: 16px; }
+  .modal-footer { padding: 0 16px 16px; }
+  .toast { width: calc(100vw - 24px); max-width: 420px; text-align: center; font-size: 13px; }
+  .footer-cols { grid-template-columns: 1fr; }
+  .footer-bottom { flex-direction: column; align-items: flex-start; }
+}
+
+@media (max-width: 420px) {
+  .features-grid { grid-template-columns: 1fr; }
+  .stats-bar { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .map-points { display: none; }
+  .map-actions { gap: 6px; }
+  .map-btn { width: 36px; height: 36px; }
+  .search-result-item { padding: 10px 12px; }
+  .profile-stats { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .stat-value { font-size: 22px; }
 }
   </style>
 </head>

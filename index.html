@@ -739,6 +739,8 @@ a { color: inherit; text-decoration: none; }
         <div class="place-panel-address" id="place-address">Адрес не указан</div>
         <div class="place-panel-tags" id="place-tags"></div>
         <div class="place-panel-actions"><button class="btn-primary" id="btn-route">🧭 Маршрут</button><button class="btn-fav" id="btn-fav-place"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/></svg></button></div>
+        <div class="place-panel-actions" id="admin-place-actions" style="display:none;margin-top:-10px;"><button class="btn-secondary" id="btn-move-place" style="flex:1;padding:10px;font-size:13px;">Переместить</button><button class="btn-secondary" id="btn-delete-place" style="flex:1;padding:10px;font-size:13px;border-color:#5a2230;color:#ff8ea0;">Удалить</button></div>
+        <div id="move-place-hint" style="display:none;margin:-8px 0 16px;padding:10px 12px;border-radius:10px;background:#141824;border:1px solid #1e2436;color:#9ca3af;font-size:12px;">Режим перемещения: кликните по карте, чтобы поставить точку в новое место.</div>
         <div class="reviews-section"><div class="reviews-header"><div><div class="reviews-title">Отзывы</div><div class="reviews-count" id="reviews-count">0 отзывов</div></div></div><div id="reviews-list"></div></div>
       </div>
     </div>
@@ -802,6 +804,7 @@ let currentPlace = null;
 let isAddMode = false;
 let pendingCoords = null;
 let pendingPlaces = [];
+let movingPlaceId = null;
 
 function sbEnabled() { return !!supabaseClient; }
 function requireSb() { if (!sbEnabled()) { showToast('Настрой Supabase: вставь SUPABASE_URL и SUPABASE_ANON_KEY в index.html'); return false; } return true; }
@@ -1105,7 +1108,11 @@ function initMap() {
     applyStudMapTheme();
     renderPlacemarks();
   });
-  map.on('click', e => {
+  map.on('click', async e => {
+    if (movingPlaceId) {
+      await saveMovedPlace(movingPlaceId, [e.lngLat.lng, e.lngLat.lat]);
+      return;
+    }
     if (!isAddMode) return;
     pendingCoords = [e.lngLat.lng, e.lngLat.lat];
     $('modal-add-point').classList.add('active');
@@ -1217,6 +1224,13 @@ function openPlacePanel(place) {
   const tagsEl = $('place-tags'); if (tagsEl) { tagsEl.innerHTML = ''; (place.tags || []).forEach(t => { const s = document.createElement('span'); s.className = 'place-tag'; s.textContent = t; tagsEl.appendChild(s); }); }
   const favBtn = $('btn-fav-place');
   if (favBtn) { if (favorites.indexOf(place.id) > -1) { favBtn.classList.add('active'); favBtn.querySelector('svg').setAttribute('fill', 'currentColor'); } else { favBtn.classList.remove('active'); favBtn.querySelector('svg').setAttribute('fill', 'none'); } }
+  const adminActions = $('admin-place-actions');
+  const moveHint = $('move-place-hint');
+  const isAdmin = currentUser && currentUser.role === 'admin';
+  if (adminActions) adminActions.style.display = isAdmin ? 'flex' : 'none';
+  if (moveHint) moveHint.style.display = (isAdmin && movingPlaceId === place.id) ? 'block' : 'none';
+  const moveBtn = $('btn-move-place');
+  if (moveBtn) moveBtn.textContent = (movingPlaceId === place.id) ? 'Отменить перенос' : 'Переместить';
   const placeReviews = reviews[place.id] || [];
   const list = $('reviews-list');
   if (placeReviews.length === 0) { list.innerHTML = '<div class="no-reviews">Пока нет отзывов. Будь первым!</div>'; }
@@ -1245,6 +1259,44 @@ on('btn-fav-place', 'click', async () => {
   updateUI();
   openPlacePanel(currentPlace);
 });
+
+function setMoveMode(placeId) {
+  movingPlaceId = (movingPlaceId === placeId) ? null : placeId;
+  document.body.style.cursor = movingPlaceId ? 'crosshair' : 'default';
+  if (movingPlaceId) showToast('Кликните по карте для новой позиции');
+  if (currentPlace) openPlacePanel(currentPlace);
+}
+
+async function saveMovedPlace(placeId, coords) {
+  if (!requireSb() || !currentUser || currentUser.role !== 'admin') return;
+  const payload = { lat: coords[1], lng: coords[0], latitude: coords[1], longitude: coords[0] };
+  const { error } = await supabaseClient.from('places').update(payload).eq('id', placeId);
+  if (error) { showToast('Ошибка переноса: ' + error.message); return; }
+  const idx = places.findIndex(p => p.id === placeId);
+  if (idx > -1) { places[idx].lat = coords[1]; places[idx].lng = coords[0]; places[idx].coords = coords; }
+  movingPlaceId = null;
+  document.body.style.cursor = 'default';
+  renderPlacemarks();
+  if (currentPlace && currentPlace.id === placeId) { currentPlace = places[idx]; openPlacePanel(currentPlace); }
+  showToast('Метка перемещена');
+}
+
+async function deletePlace(placeId) {
+  if (!requireSb() || !currentUser || currentUser.role !== 'admin') return;
+  if (!confirm('Удалить это место?')) return;
+  const { error } = await supabaseClient.from('places').delete().eq('id', placeId);
+  if (error) { showToast('Ошибка удаления: ' + error.message); return; }
+  places = places.filter(p => p.id !== placeId);
+  pendingPlaces = pendingPlaces.filter(p => p.id !== placeId);
+  if (currentPlace && currentPlace.id === placeId) { currentPlace = null; $('place-panel').classList.remove('active'); }
+  if (movingPlaceId === placeId) { movingPlaceId = null; document.body.style.cursor = 'default'; }
+  renderPlacemarks();
+  updateUI();
+  showToast('Место удалено');
+}
+
+on('btn-move-place', 'click', () => { if (currentPlace) setMoveMode(currentPlace.id); });
+on('btn-delete-place', 'click', async () => { if (currentPlace) await deletePlace(currentPlace.id); });
 
 // ===== ИЗБРАННОЕ =====
 on('btn-favorites', 'click', () => {
@@ -1314,25 +1366,28 @@ on('btn-save-point', 'click', async () => {
   const category = $('add-point-category').value;
   if (!name || !address || !pendingCoords) { showToast('Заполни все поля и кликни по карте'); return; }
   if (!requireSb() || !currentUser) { showToast('Сначала войди в аккаунт'); return; }
-  const payload = { name, address, category, tags: [], lat: pendingCoords[1], lng: pendingCoords[0], status: 'pending', created_by: currentUser.id, created_by_email: currentUser.email };
+  const status = (currentUser.role === 'admin') ? 'approved' : 'pending';
+  const payload = { name, address, category, tags: [], lat: pendingCoords[1], lng: pendingCoords[0], status, created_by: currentUser.id, created_by_email: currentUser.email };
   const { data, error } = await supabaseClient.from('places').insert(payload).select('*').single();
   if (error) { console.error('add place', error); showToast('Ошибка отправки: ' + (error.message || 'проверь Supabase')); return; }
-  places.unshift(normalizePlace(data));
+  const newPlace = normalizePlace(data);
+  places.unshift(newPlace);
   $('modal-add-point').classList.remove('active');
   safeSetValue('add-point-name', ''); safeSetValue('add-point-address', '');
   isAddMode = false; pendingCoords = null;
   $('btn-add-point').classList.remove('active');
   document.body.style.cursor = 'default';
   renderPlacemarks();
-  showToast('Точка отправлена на модерацию!');
+  updateUI();
+  showToast(status === 'approved' ? 'Место добавлено' : 'Точка отправлена на модерацию!');
 });
 
 // ===== ЗАКРЫТИЕ МОДАЛОК =====
 document.querySelectorAll('[data-close]').forEach(btn => {
-  btn.addEventListener('click', () => { $(btn.dataset.close).classList.remove('active'); isAddMode = false; pendingCoords = null; $('btn-add-point').classList.remove('active'); document.body.style.cursor = 'default'; });
+  btn.addEventListener('click', () => { $(btn.dataset.close).classList.remove('active'); isAddMode = false; pendingCoords = null; movingPlaceId = null; $('btn-add-point').classList.remove('active'); document.body.style.cursor = 'default'; if (currentPlace) openPlacePanel(currentPlace); });
 });
 document.querySelectorAll('.modal-overlay').forEach(o => {
-  o.addEventListener('click', e => { if (e.target === o) { o.classList.remove('active'); isAddMode = false; pendingCoords = null; $('btn-add-point').classList.remove('active'); document.body.style.cursor = 'default'; } });
+  o.addEventListener('click', e => { if (e.target === o) { o.classList.remove('active'); isAddMode = false; pendingCoords = null; movingPlaceId = null; $('btn-add-point').classList.remove('active'); document.body.style.cursor = 'default'; if (currentPlace) openPlacePanel(currentPlace); } });
 });
 
 // ===== ПРОФИЛЬ =====

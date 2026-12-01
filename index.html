@@ -1158,9 +1158,11 @@ function renderPlacemarks() {
   });
 
   map.on('click', 'places-layer', (e) => {
+    if (movingPlaceId) return; // в режиме переноса клик ставит новую точку
     if (e.features.length > 0) {
       const feature = e.features[0];
-      const place = placesData.find(p => p.id === feature.properties.id);
+      const id = feature.properties.id;
+      const place = getAllPlaces().find(p => String(p.id) === String(id));
       if (place) openPlacePanel(place);
     }
   });

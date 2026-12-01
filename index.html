@@ -1354,17 +1354,29 @@ on('btn-admin', 'click', async () => { $('modal-admin').classList.add('active');
 
 // ===== ДОБАВЛЕНИЕ ТОЧКИ =====
 on('btn-add-point', 'click', () => {
-  isAddMode = !isAddMode;
-  $('btn-add-point').classList.toggle('active', isAddMode);
-  if (isAddMode) { showToast('Кликни по карте'); document.body.style.cursor = 'crosshair'; }
-  else { document.body.style.cursor = 'default'; }
+  if (!currentUser) { showScreen('auth'); showView('login'); return; }
+  // Сразу открываем форму добавления
+  isAddMode = true;
+  pendingCoords = null;
+  $('btn-add-point').classList.add('active');
+  const sub = document.querySelector('#modal-add-point .modal-subtitle');
+  if (sub) sub.textContent = (currentUser.role === 'admin') ? 'Место будет добавлено сразу' : 'Точка отправится на модерацию. Кликни по карте, чтобы выбрать точку.';
+  $('modal-add-point').classList.add('active');
+  document.body.style.cursor = 'crosshair';
+  showToast(currentUser.role === 'admin' ? 'Заполни форму и добавь место' : 'Заполни форму и кликни по карте для точки');
 });
 
 on('btn-save-point', 'click', async () => {
   const name = $('add-point-name').value.trim();
   const address = $('add-point-address').value.trim();
   const category = $('add-point-category').value;
-  if (!name || !address || !pendingCoords) { showToast('Заполни все поля и кликни по карте'); return; }
+  if (!name || !address) { showToast('Заполни название и адрес'); return; }
+  if (!pendingCoords) {
+    // fallback: центр карты, чтобы не блокировать добавление
+    const c = map ? map.getCenter() : null;
+    if (c) pendingCoords = [c.lng, c.lat];
+  }
+  if (!pendingCoords) { showToast('Кликни по карте, чтобы выбрать место'); return; }
   if (!requireSb() || !currentUser) { showToast('Сначала войди в аккаунт'); return; }
   const status = (currentUser.role === 'admin') ? 'approved' : 'pending';
   const payload = { name, address, category, tags: [], lat: pendingCoords[1], lng: pendingCoords[0], status, created_by: currentUser.id, created_by_email: currentUser.email };

@@ -528,17 +528,18 @@ a { color: inherit; text-decoration: none; }
   .navbar { padding: 12px 14px; }
   .nav-brand { font-size: 18px; }
   .nav-brand-icon { width: 30px; height: 30px; }
-  .nav-actions { gap: 8px; }
-  .btn-nav { padding: 8px 12px; font-size: 12px; }
+  .nav-actions { gap: 8px; display: flex; align-items: center; }
+  .btn-nav { padding: 8px 12px; font-size: 12px; white-space: nowrap; }
+  .profile-screen .navbar .nav-links { display: none; }
   .hero-title { font-size: 30px; }
   .hero-desc { font-size: 15px; }
   .hero-buttons { flex-direction: column; align-items: stretch; }
   .btn-wide { width: 100%; }
   .map-toolbar { height: auto; padding: 10px 12px; gap: 10px; flex-wrap: wrap; }
   .map-toolbar .nav-brand { order: 1; }
-  .map-actions { order: 2; margin-left: auto; gap: 8px; }
+  .map-actions { order: 2; margin-left: auto; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
   .map-search { order: 3; flex: 1 1 100%; max-width: none; margin: 0; }
-  .map-points { padding: 7px 10px; font-size: 12px; }
+  .map-points { padding: 7px 10px; font-size: 12px; display: inline-flex; }
   .map-btn { width: 38px; height: 38px; }
   .map-profile { padding: 4px; border-radius: 12px; }
   .place-panel { left: 10px; right: 10px; bottom: 10px; max-height: 62vh; }
@@ -550,6 +551,8 @@ a { color: inherit; text-decoration: none; }
   .profile-header { padding: 20px; }
   .profile-avatar { width: 72px; height: 72px; font-size: 28px; }
   .profile-name { font-size: 22px; }
+  .profile-screen .nav-actions { margin-left: auto; }
+  .profile-screen #btn-logout { display: inline-flex !important; }
   .stat-card { padding: 14px; }
   .auth-card { padding: 28px 20px; margin: 12px; border-radius: 16px; }
   .modal-overlay { padding: 10px; align-items: flex-end; }
@@ -565,8 +568,8 @@ a { color: inherit; text-decoration: none; }
 @media (max-width: 420px) {
   .features-grid { grid-template-columns: 1fr; }
   .stats-bar { grid-template-columns: 1fr 1fr; gap: 10px; }
-  .map-points { display: none; }
-  .map-actions { gap: 6px; }
+  .map-points { padding: 6px 8px; font-size: 11px; gap: 4px; white-space: nowrap; }
+  .map-actions { gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
   .map-btn { width: 36px; height: 36px; }
   .search-result-item { padding: 10px 12px; }
   .profile-stats { grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -1207,8 +1210,12 @@ function initMap() {
     pendingMarker = { lng: e.lngLat.lng, lat: e.lngLat.lat };
     renderPlacemarks();
     updateAddPointCoordsUI();
+    const sub = document.querySelector('#modal-add-point .modal-subtitle');
+    if (sub) sub.textContent = (currentUser && currentUser.role === 'admin')
+      ? 'Точка выбрана. Заполните форму и сохраните.'
+      : 'Точка выбрана. Заполните форму — заявка уйдёт на модерацию.';
     $('modal-add-point').classList.add('active');
-    showToast('Точка выбрана на карте');
+    showToast('Точка выбрана. Заполните данные');
   });
 }
 
@@ -1583,23 +1590,23 @@ on('btn-admin', 'click', async () => { $('modal-admin').classList.add('active');
 on('btn-add-point', 'click', () => {
   if (!currentUser) { showScreen('auth'); showView('login'); return; }
   const modal = $('modal-add-point');
-  if (isAddMode && modal && !modal.classList.contains('active')) {
+  // Если точка уже выбрана, но форма скрыта - просто открыть форму
+  if (isAddMode && pendingCoords && modal && !modal.classList.contains('active')) {
     modal.classList.add('active');
     return;
   }
+  // Повторный клик по + до выбора точки - отмена
+  if (isAddMode && !pendingCoords) { resetAddMode(); showToast('Добавление отменено'); return; }
+  // Включаем режим выбора точки: форма откроется только после клика по карте
   isAddMode = true;
   pendingCoords = null;
   pendingMarker = null;
   renderPlacemarks();
   $('btn-add-point').classList.add('active');
-  const sub = document.querySelector('#modal-add-point .modal-subtitle');
-  if (sub) sub.textContent = (currentUser.role === 'admin')
-    ? 'Выберите точку на карте, заполните форму и сохраните.'
-    : 'Выберите точку на карте, заполните форму — заявка уйдёт на модерацию.';
-  modal.classList.add('active');
+  modal.classList.remove('active');
   document.body.style.cursor = 'crosshair';
   updateAddPointCoordsUI();
-  showToast('Кликните по карте, чтобы выбрать точку');
+  showToast('Кликните по карте, чтобы выбрать место');
 });
 
 on('btn-save-point', 'click', async () => {

@@ -10,6 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Montserrat+Alternates:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
   <style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html { scroll-behavior: smooth; }
@@ -752,6 +753,7 @@ a { color: inherit; text-decoration: none; }
       <div class="profile-header">
         <div class="profile-top"><div class="profile-avatar" id="profile-avatar">С</div><div class="profile-info"><h1 class="profile-name" id="profile-name">Студент</h1><div class="profile-uni" id="profile-uni">Университет не указан</div><div class="profile-level">⭐ Уровень 1 · Исследователь</div></div></div>
         <div class="profile-stats"><div class="stat-card"><div class="stat-value" id="stat-points">0</div><div class="stat-label">Баллов</div></div><div class="stat-card"><div class="stat-value" id="stat-favorites">0</div><div class="stat-label">В избранном</div></div><div class="stat-card"><div class="stat-value" id="stat-places">0</div><div class="stat-label">Мест добавлено</div></div><div class="stat-card"><div class="stat-value" id="stat-days">1</div><div class="stat-label">Дней с нами</div></div></div>
+        <div id="admin-note" style="display:none;margin-top:16px;padding:14px 16px;border:1px solid #1e2436;border-radius:12px;background:#141824;color:#9ca3af;font-size:13px;">Вы вошли как админ. Откройте карту и нажмите значок щита для модерации предложенных мест.</div>
       </div>
     </div>
   </section>
@@ -760,12 +762,25 @@ a { color: inherit; text-decoration: none; }
 
   <div class="modal-overlay" id="modal-favorites"><div class="modal wide"><div class="modal-header"><div><div class="modal-title">❤️ Избранные места</div></div><button class="modal-close" data-close="modal-favorites">×</button></div><div class="modal-body"><div id="favorites-list"></div></div></div></div>
 
+  <div class="modal-overlay" id="modal-admin"><div class="modal wide"><div class="modal-header"><div><div class="modal-title">Админ-панель</div><div class="modal-subtitle">Модерация предложенных мест</div></div><button class="modal-close" data-close="modal-admin">×</button></div><div class="modal-body"><div id="admin-pending-list"></div></div></div></div>
+
   <div class="toast" id="toast"></div>
 
   <script>
 // ==========================================
-// StudMap — ПОЛНАЯ ВЕРСИЯ С STAMEN DESIGN
+// StudMap — карта + Supabase (auth, места, модерация)
 // ==========================================
+
+// 1) Создай проект в https://supabase.com
+// 2) В SQL Editor выполни файл supabase.sql из репозитория
+// 3) Вставь сюда URL и anon key: Project Settings -> API
+const SUPABASE_URL = 'https://pqjdsfynebmmmtwku.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_Oc6EptYlpOryW7yOiVbxXw_KFD-cNp2';
+const ADMIN_EMAIL = 'admin@studmap.ru'; // используется в SQL trigger
+
+const supabaseClient = (window.supabase && SUPABASE_URL.startsWith('http') && SUPABASE_ANON_KEY && !SUPABASE_ANON_KEY.startsWith('PASTE_'))
+  ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+  : null;
 
 const DEFAULT_PLACES = [
   { id: 1001, name: 'Научная библиотека БФУ', address: 'ул. Чернышевского, 2, Калининград', category: 'study', tags: ['Тихо', 'Wi-Fi', 'Розетки'], coords: [20.5130, 54.7110], createdBy: 'system', status: 'approved' },
@@ -775,16 +790,25 @@ const DEFAULT_PLACES = [
   { id: 1005, name: 'Столовая КГТУ', address: 'Советский пр-т, 1, Калининград', category: 'food', tags: ['Скидка студентам', 'Быстро'], coords: [20.5050, 54.7150], createdBy: 'system', status: 'approved' }
 ];
 
-let currentUser = null;
-let favorites = JSON.parse(localStorage.getItem('sm_favorites') || '[]');
-let points = parseInt(localStorage.getItem('sm_points') || '0');
-let userPlaces = JSON.parse(localStorage.getItem('sm_userPlaces') || '[]');
-let reviews = JSON.parse(localStorage.getItem('sm_reviews') || '{}');
+let currentUser = null; // { id, name, email, role }
+let favorites = [];
+let points = 0;
+let places = [];
+let reviews = {}; // { [placeId]: [...] }
 let map = null;
 let markers = [];
 let currentPlace = null;
 let isAddMode = false;
 let pendingCoords = null;
+let pendingPlaces = [];
+
+function sbEnabled() { return !!supabaseClient; }
+function requireSb() { if (!sbEnabled()) { showToast('Настрой Supabase: вставь SUPABASE_URL и SUPABASE_ANON_KEY в index.html'); return false; } return true; }
+function normalizePlace(p) {
+  const lat = typeof p.lat === 'number' ? p.lat : (p.coords ? p.coords[1] : 0);
+  const lng = typeof p.lng === 'number' ? p.lng : (p.coords ? p.coords[0] : 0);
+  return { id: p.id, name: p.name || 'Без названия', address: p.address || '', category: p.category || 'other', tags: Array.isArray(p.tags) ? p.tags : [], coords: [lng, lat], createdBy: p.created_by_email || p.createdBy || 'system', status: p.status || 'approved', lat, lng, created_by: p.created_by };
+}
 
 const $ = id => document.getElementById(id);
 function on(id, evt, fn) { const el = $(id); if (el) el.addEventListener(evt, fn); }
@@ -836,67 +860,126 @@ function setError(inputId, errId, msg) {
   if (err) err.textContent = msg || '';
 }
 
-on('form-signup', 'submit', e => {
+async function ensureProfile(authUser) {
+  if (!sbEnabled() || !authUser) return null;
+  const email = authUser.email || '';
+  const name = authUser.user_metadata?.name || email.split('@')[0] || 'Студент';
+  const { data: existing } = await supabaseClient.from('profiles').select('*').eq('id', authUser.id).maybeSingle();
+  if (existing) return existing;
+  const role = email.toLowerCase() === ADMIN_EMAIL.toLowerCase() ? 'admin' : 'student';
+  const { data: created, error } = await supabaseClient.from('profiles').insert({ id: authUser.id, email, name, role }).select('*').single();
+  if (error) { console.error('ensureProfile', error); return { id: authUser.id, email, name, role, points: 0 }; }
+  return created;
+}
+
+async function refreshCurrentUser() {
+  if (!sbEnabled()) return null;
+  const { data: { session } } = await supabaseClient.auth.getSession();
+  if (!session?.user) { currentUser = null; return null; }
+  const profile = await ensureProfile(session.user);
+  currentUser = {
+    id: session.user.id,
+    email: session.user.email,
+    name: profile?.name || session.user.user_metadata?.name || session.user.email?.split('@')[0] || 'Студент',
+    role: profile?.role || 'student',
+    uni: profile?.uni || '',
+    course: profile?.course || '1 курс',
+    city: profile?.city || 'Калининград',
+    createdAt: profile?.created_at ? Date.parse(profile.created_at) : Date.now()
+  };
+  points = profile?.points || 0;
+  return currentUser;
+}
+
+async function loadFavorites() {
+  if (!sbEnabled() || !currentUser) { favorites = []; return; }
+  const { data, error } = await supabaseClient.from('favorites').select('place_id').eq('user_id', currentUser.id);
+  if (error) { console.error('loadFavorites', error); favorites = []; return; }
+  favorites = (data || []).map(r => r.place_id);
+}
+
+async function loadPlaces() {
+  if (!sbEnabled()) { places = DEFAULT_PLACES.map(normalizePlace); return; }
+  const { data, error } = await supabaseClient.from('places').select('*').order('created_at', { ascending: false });
+  if (error) { console.error('loadPlaces', error); places = DEFAULT_PLACES.map(normalizePlace); return; }
+  const dbPlaces = (data || []).map(normalizePlace);
+  places = dbPlaces.filter(p => p.status === 'approved' || p.created_by === currentUser?.id || currentUser?.role === 'admin');
+  if (places.filter(p => p.status === 'approved').length === 0) places = [...DEFAULT_PLACES.map(normalizePlace), ...places];
+}
+
+async function loadPendingPlaces() {
+  if (!sbEnabled() || currentUser?.role !== 'admin') { pendingPlaces = []; return; }
+  const { data, error } = await supabaseClient.from('places').select('*').eq('status', 'pending').order('created_at', { ascending: false });
+  if (error) { console.error('loadPendingPlaces', error); pendingPlaces = []; return; }
+  pendingPlaces = (data || []).map(normalizePlace);
+}
+
+async function afterAuth() {
+  await refreshCurrentUser();
+  await loadFavorites();
+  await loadPlaces();
+  await loadPendingPlaces();
+  updateUI();
+  showScreen('map');
+  setTimeout(() => { initMap(); renderPlacemarks(); }, 100);
+}
+
+on('form-signup', 'submit', async e => {
   e.preventDefault();
+  if (!requireSb()) return;
   const name = $('signup-name').value.trim();
   const email = $('signup-email').value.trim();
   const p1 = $('signup-password').value;
   const p2 = $('signup-password2').value;
   let ok = true;
-  setError('signup-name', 'err-signup-name', name.length < 2 ? 'Введи имя' : ''); if (name.length < 2) ok = false;
-  setError('signup-email', 'err-signup-email', !isEmail(email) ? 'Некорректная почта' : ''); if (!isEmail(email)) ok = false;
+  setError('signup-name', 'err-signup-name', name.length < 2 ? 'Коротко' : ''); if (name.length < 2) ok = false;
+  setError('signup-email', 'err-signup-email', !isEmail(email) ? 'Некорректный email' : ''); if (!isEmail(email)) ok = false;
   setError('signup-password', 'err-signup-password', p1.length < 6 ? 'Минимум 6 символов' : ''); if (p1.length < 6) ok = false;
   setError('signup-password2', 'err-signup-password2', p1 !== p2 ? 'Пароли не совпадают' : ''); if (p1 !== p2) ok = false;
   if (!ok) return;
-  const users = JSON.parse(localStorage.getItem('sm_users') || '{}');
-  if (users[email]) { setError('signup-email', 'err-signup-email', 'Эта почта уже зарегистрирована'); return; }
-  users[email] = { name, password: p1, uni: '', course: '1 курс', city: 'Калининград', createdAt: Date.now(), role: 'student' };
-  localStorage.setItem('sm_users', JSON.stringify(users));
-  doLogin(name, email);
+  const { data, error } = await supabaseClient.auth.signUp({ email, password: p1, options: { data: { name } } });
+  if (error) { setError('signup-email', 'err-signup-email', error.message || 'Ошибка регистрации'); return; }
+  if (data.session) { await afterAuth(); showToast('Добро пожаловать, ' + name + '!'); }
+  else { showToast('Аккаунт создан. Проверь почту для подтверждения (если включено).'); showView('login'); }
 });
 
-on('form-login', 'submit', e => {
+on('form-login', 'submit', async e => {
   e.preventDefault();
-  const emailInput = $('login-email').value.trim();
+  if (!requireSb()) return;
+  const email = $('login-email').value.trim();
   const pass = $('login-password').value;
-  const email = emailInput || 'student@studmap.ru';
-  const users = JSON.parse(localStorage.getItem('sm_users') || '{}');
-  const user = users[email];
-  if (user && pass && user.password !== pass) { setError('login-password', 'err-login-password', 'Неверный пароль'); return; }
-  const name = user ? user.name : (emailInput ? emailInput.split('@')[0] : 'Студент');
-  if (!user) { users[email] = { name, password: pass || '', uni: '', course: '1 курс', city: 'Калининград', createdAt: Date.now(), role: 'student' }; localStorage.setItem('sm_users', JSON.stringify(users)); }
-  doLogin(name, email);
+  setError('login-email', 'err-login-email', ''); setError('login-password', 'err-login-password', '');
+  if (!isEmail(email)) { setError('login-email', 'err-login-email', 'Некорректный email'); return; }
+  if (!pass) { setError('login-password', 'err-login-password', 'Введите пароль'); return; }
+  const { error } = await supabaseClient.auth.signInWithPassword({ email, password: pass });
+  if (error) { setError('login-password', 'err-login-password', error.message || 'Неверный email или пароль'); return; }
+  await afterAuth();
+  showToast('Добро пожаловать!');
 });
-
-function doLogin(name, email) {
-  currentUser = { name, email, role: 'student' };
-  localStorage.setItem('sm_current', email);
-  updateUI();
-  showScreen('map');
-  setTimeout(() => initMap(), 100);
-  showToast('Добро пожаловать, ' + name + '!');
-}
 
 function updateUI() {
   if (!currentUser) return;
-  const letter = currentUser.name.charAt(0).toUpperCase();
+  const letter = (currentUser.name || 'С').charAt(0).toUpperCase();
   ['map-avatar', 'profile-avatar'].forEach(id => { const el = $(id); if (el) el.textContent = letter; });
-  safeSetText('map-name', currentUser.name);
-  safeSetText('profile-name', currentUser.name);
-  const users = JSON.parse(localStorage.getItem('sm_users') || '{}');
-  const user = users[currentUser.email] || {};
-  safeSetText('profile-uni', user.uni ? user.uni + ' · ' + (user.course || '1 курс') : 'Университет не указан');
+  safeSetText('map-name', currentUser.name || 'Студент');
+  safeSetText('profile-name', currentUser.name || 'Студент');
+  safeSetText('profile-uni', currentUser.uni ? currentUser.uni + ' · ' + (currentUser.course || '1 курс') : 'Заполнишь в профиле');
   safeSetText('map-points-value', points);
   safeSetText('stat-points', points);
   safeSetText('stat-favorites', favorites.length);
-  safeSetText('stat-places', userPlaces.filter(p => p.status === 'approved').length);
+  safeSetText('stat-places', places.filter(p => p.status === 'approved' && p.created_by === currentUser.id).length);
   safeSetText('fav-count', favorites.length);
-  const days = Math.max(1, Math.floor((Date.now() - (user.createdAt || Date.now())) / 86400000));
+  const days = Math.max(1, Math.floor((Date.now() - (currentUser.createdAt || Date.now())) / 86400000));
   safeSetText('stat-days', days);
+  const adminBtn = $('btn-admin');
+  if (adminBtn) adminBtn.style.display = currentUser.role === 'admin' ? 'inline-flex' : 'none';
+  const adminNote = $('admin-note');
+  if (adminNote) adminNote.style.display = currentUser.role === 'admin' ? 'block' : 'none';
 }
 
+
 // ===== КАРТА С STAMEN DESIGN =====
-function getAllPlaces() { return [...DEFAULT_PLACES, ...userPlaces.filter(p => p.status === 'approved')]; }
+function getAllPlaces() { return places.filter(p => p.status === 'approved'); }
 function getPlaceRating(placeId) { const r = reviews[placeId] || []; if (r.length === 0) return '5.0'; return (r.reduce((s, x) => s + x.rating, 0) / r.length).toFixed(1); }
 function getPlaceReviewsCount(placeId) { return (reviews[placeId] || []).length; }
 
@@ -910,37 +993,117 @@ function getCategoryIcon(category) {
   return icons[category] || icons.other;
 }
 
+function applyStudMapTheme() {
+  if (!map) return;
+  const C = {
+    bg:'#0a0e1a', bg2:'#0f1320', surface:'#141824', surface2:'#171d2b', border:'#1e2436', border2:'#26304a',
+    water:'#0b1422', waterLine:'#16243a', land:'#101725', landMuted:'#121a26', roadMinor:'#1a2235', roadMajor:'#232d42', roadCasing:'#2b3650',
+    roadMotorway:'#2f3b57', roadMotorwayInner:'#424f6b', text:'#8b95a7', textHalo:'#0a0e1a', building:'#131b2b', buildingOutline:'#1f2940'
+  };
+  const setPaint = (id, prop, value) => { if (map.getLayer(id)) { try { map.setPaintProperty(id, prop, value); } catch(e){} } };
+  const setLayout = (id, prop, value) => { if (map.getLayer(id)) { try { map.setLayoutProperty(id, prop, value); } catch(e){} } };
+  const layers = (map.getStyle() && map.getStyle().layers) || [];
+  layers.forEach(l => {
+    const id = l.id, type = l.type;
+
+    if (type === 'background') setPaint(id, 'background-color', C.bg);
+
+    if (type === 'fill') {
+      if (id.includes('water')) { setPaint(id, 'fill-color', C.water); setPaint(id, 'fill-opacity', 1); }
+      else if (id.includes('park') || id.includes('wood') || id.includes('grass') || id.includes('scrub') || id.includes('vegetation') || id.includes('pitch') || id.includes('playground') || id.includes('cemetery') || id.includes('golf') || id.includes('green')) {
+        setPaint(id, 'fill-color', C.landMuted); setPaint(id, 'fill-opacity', 0.18);
+      }
+      else if (id.includes('parking') || id.includes('aeroway') || id.includes('industrial') || id.includes('commercial') || id.includes('retail') || id.includes('pedestrian') || id.includes('platform')) {
+        setPaint(id, 'fill-color', C.surface2); setPaint(id, 'fill-opacity', 0.22);
+      }
+      else if (id.includes('residential') || id.includes('landuse') || id.includes('landcover')) {
+        setPaint(id, 'fill-color', C.land); setPaint(id, 'fill-opacity', 0.2);
+      }
+      else if (id.includes('building')) {
+        setPaint(id, 'fill-color', C.building);
+        if (map.getPaintProperty(id,'fill-outline-color')!==undefined) setPaint(id,'fill-outline-color',C.buildingOutline);
+        setPaint(id, 'fill-opacity', 0.7);
+      }
+      else if (id.includes('sand') || id.includes('ice') || id.includes('beach')) {
+        setPaint(id, 'fill-color', C.surface2); setPaint(id, 'fill-opacity', 0.2);
+      }
+      else {
+        // Любые оставшиеся заливки делаем приглушёнными, чтобы не было ярких пятен
+        const fc = map.getPaintProperty(id, 'fill-color');
+        if (fc !== undefined) { setPaint(id, 'fill-color', C.land); setPaint(id, 'fill-opacity', 0.15); }
+      }
+    }
+
+    if (type === 'fill-extrusion' && id.includes('building')) {
+      setPaint(id, 'fill-extrusion-color', C.building);
+      setPaint(id, 'fill-extrusion-opacity', 0.72);
+    }
+
+    if (type === 'line') {
+      if (id.includes('water')) setPaint(id, 'line-color', C.waterLine);
+      const isCasing = id.includes('casing');
+      const isMotorway = id.includes('motorway');
+      const isMajor = id.includes('trunk') || id.includes('primary') || id.includes('secondary') || id.includes('tertiary');
+      const isRail = id.includes('rail') || id.includes('transit');
+      if (isRail) setPaint(id, 'line-color', isCasing ? C.border2 : '#3a455d');
+      else if (isMotorway) setPaint(id, 'line-color', isCasing ? C.border2 : C.roadMotorwayInner);
+      else if (isMajor) setPaint(id, 'line-color', isCasing ? C.roadCasing : C.roadMajor);
+      else if (id.includes('road') || id.includes('highway') || id.includes('bridge') || id.includes('tunnel') || id.includes('aeroway')) setPaint(id, 'line-color', isCasing ? C.border : C.roadMinor);
+      else if (id.includes('boundary') || id.includes('admin')) setPaint(id, 'line-color', '#2a3550');
+      else if (map.getPaintProperty(id, 'line-color') !== undefined) setPaint(id, 'line-color', C.border);
+    }
+
+    if (type === 'symbol') {
+      if (map.getPaintProperty(id, 'text-color') !== undefined) setPaint(id, 'text-color', C.text);
+      if (map.getPaintProperty(id, 'text-halo-color') !== undefined) setPaint(id, 'text-halo-color', C.textHalo);
+      if (map.getPaintProperty(id, 'text-halo-width') !== undefined) setPaint(id, 'text-halo-width', 1.1);
+      if (map.getPaintProperty(id, 'icon-opacity') !== undefined) setPaint(id, 'icon-opacity', 0.7);
+      if (id.startsWith('label_city') || id.startsWith('label_country') || id.startsWith('label_state') || id.startsWith('place_')) {
+        if (map.getPaintProperty(id, 'text-color') !== undefined) setPaint(id, 'text-color', '#c7ceda');
+      }
+      // Убираем яркие иконки POI/транспорта, оставляя подписи ненавязчивыми
+      if (id.startsWith('poi_') || id.includes('poi') || id.includes('shop') || id.includes('amenity')) {
+        if (map.getLayoutProperty(id, 'icon-image') !== undefined) setLayout(id, 'icon-size', 0.85);
+        if (map.getPaintProperty(id, 'icon-opacity') !== undefined) setPaint(id, 'icon-opacity', 0.55);
+      }
+    }
+
+    // Убираем фоновые паттерны (иногда дают яркие текстуры)
+    if (type === 'fill' && map.getPaintProperty(id, 'fill-pattern') !== undefined) {
+      try { map.setPaintProperty(id, 'fill-pattern', null); } catch(e){}
+    }
+  });
+}
+
+const KALININGRAD_BOUNDS = [[20.15, 54.56], [20.75, 54.82]]; // [SW, NE] - только Калининград и ближайшие окрестности
+
 function initMap() {
   if (map) return;
   if (typeof maplibregl === 'undefined') { showToast('Библиотека карты не загрузилась'); return; }
 
-  // Используем Stadia Maps с тёмной темой alidade_smooth_dark
+  // Детальная векторная карта OpenFreeMap + тема под цвета StudMap.
+  // Ограничиваем область Калининградом, чтобы не грузить лишние тайлы.
   map = new maplibregl.Map({
     container: 'map',
-    style: {
-      version: 8,
-      sources: {
-        'stadia-dark': {
-          type: 'raster',
-          tiles: [
-            'https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}@2x.png?api_key=3727521c-6da7-4cdf-8056-2782adb78338'
-          ],
-          tileSize: 256,
-          attribution: '&copy; <a href="https://stadiamaps.com/">Stadia Maps</a> &copy; <a href="https://openmaptiles.org/">OpenMapTiles</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-        }
-      },
-      layers: [{
-        id: 'stadia-dark-layer',
-        type: 'raster',
-        source: 'stadia-dark'
-      }]
-    },
-    center: [20.5111, 54.7203],
-    zoom: 13
+    style: 'https://tiles.openfreemap.org/styles/liberty',
+    center: [20.5111, 54.7104],
+    zoom: 15,
+    minZoom: 11,
+    maxZoom: 20,
+    maxBounds: KALININGRAD_BOUNDS,
+    attributionControl: true
   });
 
   map.addControl(new maplibregl.NavigationControl(), 'top-right');
-  map.on('load', () => { renderPlacemarks(); });
+  map.on('error', (e) => {
+    console.error('Map error:', e && e.error ? e.error : e);
+    const msg = (e && e.error && e.error.message) ? e.error.message : '';
+    if (msg && !map._tileErrorShown) { map._tileErrorShown = true; showToast('Ошибка загрузки карты. Проверьте интернет/консоль.'); }
+  });
+  map.on('style.load', () => {
+    applyStudMapTheme();
+    renderPlacemarks();
+  });
   map.on('click', e => {
     if (!isAddMode) return;
     pendingCoords = [e.lngLat.lng, e.lngLat.lat];
@@ -948,59 +1111,44 @@ function initMap() {
   });
 }
 
-// Масштабируемые маркеры через Symbol layers
 function renderPlacemarks() {
   if (!map) return;
 
-  // Удаляем старые маркеры
   markers.forEach(m => m.remove());
   markers = [];
 
-  // Добавляем источники данных
   const placesData = getAllPlaces();
+  const geojson = {
+    type: 'FeatureCollection',
+    features: placesData.map(place => ({
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: place.coords },
+      properties: { id: place.id, name: place.name, category: place.category }
+    }))
+  };
 
-  map.addSource('places', {
-    type: 'geojson',
-    data: {
-      type: 'FeatureCollection',
-      features: placesData.map(place => ({
-        type: 'Feature',
-        geometry: {
-          type: 'Point',
-          coordinates: place.coords
-        },
-        properties: {
-          id: place.id,
-          name: place.name,
-          category: place.category
-        }
-      }))
-    }
-  });
+  if (map.getSource('places')) {
+    map.getSource('places').setData(geojson);
+    return;
+  }
 
-  // Добавляем символы (масштабируемые маркеры)
+  if (!map.hasImage('marker-icon')) {
+    map.addImage('marker-icon', createMarkerIcon(), { pixelRatio: 2 });
+  }
+
+  map.addSource('places', { type: 'geojson', data: geojson });
+
   map.addLayer({
     id: 'places-layer',
     type: 'symbol',
     source: 'places',
     layout: {
       'icon-image': 'marker-icon',
-      'icon-size': [
-        'interpolate',
-        ['linear'],
-        ['zoom'],
-        10, 0.5,
-        15, 1,
-        20, 1.5
-      ],
+      'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.5, 15, 1, 20, 1.5],
       'icon-allow-overlap': true
     }
   });
 
-  // Добавляем кастомную иконку маркера
-  map.addImage('marker-icon', createMarkerIcon(), { sdf: true });
-
-  // Обработчик клика по маркерам
   map.on('click', 'places-layer', (e) => {
     if (e.features.length > 0) {
       const feature = e.features[0];
@@ -1009,18 +1157,17 @@ function renderPlacemarks() {
     }
   });
 
-  // Курсор при наведении
   map.on('mouseenter', 'places-layer', () => { map.getCanvas().style.cursor = 'pointer'; });
   map.on('mouseleave', 'places-layer', () => { map.getCanvas().style.cursor = ''; });
 }
 
 function createMarkerIcon() {
+  const size = 40;
   const canvas = document.createElement('canvas');
-  canvas.width = 40;
-  canvas.height = 40;
+  canvas.width = size;
+  canvas.height = size;
   const ctx = canvas.getContext('2d');
 
-  // Рисуем круг
   ctx.beginPath();
   ctx.arc(20, 20, 18, 0, Math.PI * 2);
   ctx.fillStyle = '#DFFF00';
@@ -1029,7 +1176,7 @@ function createMarkerIcon() {
   ctx.lineWidth = 3;
   ctx.stroke();
 
-  return canvas;
+  return ctx.getImageData(0, 0, size, size);
 }
 
 // ===== ПОИСК =====
@@ -1079,12 +1226,21 @@ function openPlacePanel(place) {
 
 on('btn-route', 'click', () => { if (!currentPlace || !currentPlace.coords) return; const [lng, lat] = currentPlace.coords; window.open('https://yandex.ru/maps/?rtext=~' + lat + ',' + lng + '&rtt=auto', '_blank'); });
 
-on('btn-fav-place', 'click', () => {
-  if (!currentPlace) return;
+on('btn-fav-place', 'click', async () => {
+  if (!currentPlace || !requireSb() || !currentUser) return;
   const idx = favorites.indexOf(currentPlace.id);
-  if (idx > -1) { favorites.splice(idx, 1); showToast('Удалено из избранного'); }
-  else { favorites.push(currentPlace.id); points += 5; localStorage.setItem('sm_points', points); showToast('+5 баллов'); }
-  localStorage.setItem('sm_favorites', JSON.stringify(favorites));
+  if (idx > -1) {
+    const { error } = await supabaseClient.from('favorites').delete().eq('user_id', currentUser.id).eq('place_id', currentPlace.id);
+    if (error) { showToast('Ошибка: ' + error.message); return; }
+    favorites.splice(idx, 1); showToast('Удалено из избранного');
+  } else {
+    const { error } = await supabaseClient.from('favorites').insert({ user_id: currentUser.id, place_id: currentPlace.id });
+    if (error) { showToast('Ошибка: ' + error.message); return; }
+    favorites.push(currentPlace.id);
+    points += 5;
+    await supabaseClient.from('profiles').update({ points }).eq('id', currentUser.id);
+    showToast('+5 баллов');
+  }
   updateUI();
   openPlacePanel(currentPlace);
 });
@@ -1093,10 +1249,55 @@ on('btn-fav-place', 'click', () => {
 on('btn-favorites', 'click', () => {
   const list = $('favorites-list'); if (!list) return;
   const favPlaces = getAllPlaces().filter(p => favorites.indexOf(p.id) > -1);
-  if (favPlaces.length === 0) { list.innerHTML = '<div class="no-reviews">Пока ничего не добавлено.</div>'; }
+  if (favPlaces.length === 0) { list.innerHTML = '<div class="no-reviews">Пока пусто в избранном.</div>'; }
   else { list.innerHTML = ''; favPlaces.forEach(p => { const item = document.createElement('div'); item.className = 'search-result-item'; item.style.borderRadius = '10px'; item.style.marginBottom = '8px'; item.innerHTML = '<div class="search-result-icon">' + getCategoryIcon(p.category) + '</div><div class="search-result-info"><div class="search-result-name">' + p.name + '</div><div class="search-result-address">' + (p.address || '') + '</div></div><div class="search-result-rating">★ ' + getPlaceRating(p.id) + '</div>'; item.addEventListener('click', () => { $('modal-favorites').classList.remove('active'); if (map) { map.flyTo({ center: p.coords, zoom: 15, duration: 1000 }); setTimeout(() => openPlacePanel(p), 500); } }); list.appendChild(item); }); }
   $('modal-favorites').classList.add('active');
 });
+
+// ===== АДМИН-ПАНЕЛЬ =====
+async function renderAdminPending() {
+  const list = $('admin-pending-list'); if (!list) return;
+  if (!currentUser || currentUser.role !== 'admin') { list.innerHTML = '<div class="no-reviews">Нет доступа</div>'; return; }
+  await loadPendingPlaces();
+  if (pendingPlaces.length === 0) { list.innerHTML = '<div class="no-reviews">Нет мест на модерации.</div>'; return; }
+  list.innerHTML = '';
+  pendingPlaces.forEach(p => {
+    const item = document.createElement('div');
+    item.style.cssText = 'border-radius:10px;margin-bottom:8px;display:flex;gap:10px;align-items:center;justify-content:space-between;padding:12px;background:#141824;border:1px solid #1e2436;';
+    item.innerHTML = `
+      <div style="display:flex;gap:10px;align-items:center;flex:1;min-width:0;cursor:pointer;" data-act="fly">
+        <div class="search-result-icon">${getCategoryIcon(p.category)}</div>
+        <div style="min-width:0;">
+          <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${p.name}</div>
+          <div style="font-size:12px;color:#9ca3af;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${p.address || ''}</div>
+          <div style="font-size:11px;color:#6b7280;">${p.createdBy || ''}</div>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-shrink:0;">
+        <button class="btn-primary" data-act="approve" style="padding:8px 10px;font-size:12px;">Одобрить</button>
+        <button class="btn-secondary" data-act="reject" style="padding:8px 10px;font-size:12px;">Отклонить</button>
+      </div>`;
+    item.querySelector('[data-act="approve"]').addEventListener('click', async (e) => { e.stopPropagation(); await moderatePlace(p.id, 'approved'); });
+    item.querySelector('[data-act="reject"]').addEventListener('click', async (e) => { e.stopPropagation(); await moderatePlace(p.id, 'rejected'); });
+    item.querySelector('[data-act="fly"]').addEventListener('click', () => { if (map) { $('modal-admin').classList.remove('active'); map.flyTo({ center: p.coords, zoom: 15, duration: 800 }); } });
+    list.appendChild(item);
+  });
+}
+
+async function moderatePlace(id, status) {
+  if (!requireSb() || !currentUser || currentUser.role !== 'admin') return;
+  const { error } = await supabaseClient.from('places').update({ status }).eq('id', id);
+  if (error) { showToast('Ошибка модерации: ' + error.message); return; }
+  pendingPlaces = pendingPlaces.filter(p => p.id !== id);
+  const idx = places.findIndex(p => p.id === id);
+  if (idx > -1) places[idx].status = status;
+  if (status !== 'approved') places = places.filter(p => p.id !== id);
+  renderPlacemarks();
+  await renderAdminPending();
+  showToast(status === 'approved' ? 'Место одобрено' : 'Место отклонено');
+}
+
+on('btn-admin', 'click', async () => { $('modal-admin').classList.add('active'); await renderAdminPending(); });
 
 // ===== ДОБАВЛЕНИЕ ТОЧКИ =====
 on('btn-add-point', 'click', () => {
@@ -1106,21 +1307,23 @@ on('btn-add-point', 'click', () => {
   else { document.body.style.cursor = 'default'; }
 });
 
-on('btn-save-point', 'click', () => {
+on('btn-save-point', 'click', async () => {
   const name = $('add-point-name').value.trim();
   const address = $('add-point-address').value.trim();
   const category = $('add-point-category').value;
   if (!name || !address || !pendingCoords) { showToast('Заполни все поля и кликни по карте'); return; }
-  const place = { id: Date.now(), name, address, category, tags: [], coords: pendingCoords, createdBy: currentUser.email, status: 'pending' };
-  userPlaces.push(place);
-  localStorage.setItem('sm_userPlaces', JSON.stringify(userPlaces));
+  if (!requireSb() || !currentUser) { showToast('Сначала войди в аккаунт'); return; }
+  const payload = { name, address, category, tags: [], lat: pendingCoords[1], lng: pendingCoords[0], status: 'pending', created_by: currentUser.id, created_by_email: currentUser.email };
+  const { data, error } = await supabaseClient.from('places').insert(payload).select('*').single();
+  if (error) { console.error('add place', error); showToast('Ошибка отправки: ' + (error.message || 'проверь Supabase')); return; }
+  places.unshift(normalizePlace(data));
   $('modal-add-point').classList.remove('active');
   safeSetValue('add-point-name', ''); safeSetValue('add-point-address', '');
   isAddMode = false; pendingCoords = null;
   $('btn-add-point').classList.remove('active');
   document.body.style.cursor = 'default';
   renderPlacemarks();
-  showToast('Заявка отправлена!');
+  showToast('Точка отправлена на модерацию!');
 });
 
 // ===== ЗАКРЫТИЕ МОДАЛОК =====
@@ -1134,7 +1337,7 @@ document.querySelectorAll('.modal-overlay').forEach(o => {
 // ===== ПРОФИЛЬ =====
 on('btn-profile', 'click', () => { showScreen('profile'); updateUI(); });
 on('nav-map', 'click', () => showScreen('map'));
-on('btn-logout', 'click', () => { localStorage.removeItem('sm_current'); currentUser = null; showScreen('landing'); showToast('Вы вышли'); });
+on('btn-logout', 'click', async () => { if (sbEnabled()) await supabaseClient.auth.signOut(); currentUser = null; favorites = []; points = 0; places = []; pendingPlaces = []; showScreen('landing'); showToast('Вы вышли'); });
 
 // ===== ЛЕНДИНГ =====
 on('nav-login', 'click', () => { showScreen('auth'); showView('login'); });
@@ -1160,14 +1363,18 @@ on('newsletter-form', 'submit', e => { e.preventDefault(); const email = $('news
 const yearEl = $('footer-year'); if (yearEl) yearEl.textContent = new Date().getFullYear();
 
 // ===== АВТОВХОД =====
-window.addEventListener('DOMContentLoaded', () => {
-  const current = localStorage.getItem('sm_current');
-  if (current) {
-    const users = JSON.parse(localStorage.getItem('sm_users') || '{}');
-    if (users[current]) { currentUser = { name: users[current].name, email: current, role: users[current].role || 'student' }; updateUI(); showScreen('map'); setTimeout(() => initMap(), 100); return; }
-  }
+window.addEventListener('DOMContentLoaded', async () => {
+  if (!sbEnabled()) { showScreen('landing'); console.warn('Supabase не настроен. Укажи SUPABASE_URL и SUPABASE_ANON_KEY в index.html'); return; }
+  const { data: { session } } = await supabaseClient.auth.getSession();
+  if (session?.user) { await afterAuth(); return; }
   showScreen('landing');
 });
-  </script>
+
+if (sbEnabled()) {
+  supabaseClient.auth.onAuthStateChange(async (_event, session) => {
+    if (session?.user && !currentUser) await afterAuth();
+  });
+}
+</script>
 </body>
 </html>

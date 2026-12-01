@@ -507,6 +507,11 @@ a { color: inherit; text-decoration: none; }
 .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(100px); background: #141824; border: 1px solid #DFFF00; border-radius: 10px; padding: 12px 20px; font-size: 14px; font-weight: 500; z-index: 300; box-shadow: 0 10px 30px rgba(0,0,0,0.5); transition: transform 0.3s ease; color: #fff; }
 .toast.show { transform: translateX(-50%) translateY(0); }
 
+#boot-overlay { position: fixed; inset: 0; background: #0a0e1a; z-index: 9999; display: flex; align-items: center; justify-content: center; transition: opacity .28s ease, visibility .28s ease; }
+#boot-overlay.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+.boot-spinner { width: 42px; height: 42px; border-radius: 50%; border: 3px solid rgba(223,255,0,0.15); border-top-color: #DFFF00; animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
 @media (max-width: 900px) {
   .hero { grid-template-columns: 1fr; padding: 40px 20px; gap: 32px; }
   .hero-title { font-size: 34px; }
@@ -581,8 +586,9 @@ a { color: inherit; text-decoration: none; }
   </style>
 </head>
 <body>
+  <div id="boot-overlay"><div class="boot-spinner"></div></div>
 
-  <section id="screen-landing" class="screen active">
+  <section id="screen-landing" class="screen">
     <nav class="navbar">
       <div class="nav-brand">
         <div class="nav-brand-icon"><svg viewBox="0 0 24 24" fill="none" stroke="#0a0e1a" stroke-width="2.5"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg></div>
@@ -1018,6 +1024,7 @@ async function afterAuth() {
   updateUI();
   showScreen('map');
   setTimeout(() => { initMap(); renderPlacemarks(); }, 100);
+  hideBootOverlay();
 }
 
 on('form-signup', 'submit', async e => {
@@ -1630,9 +1637,18 @@ on('btn-save-point', 'click', async () => {
   isAddMode = false; pendingCoords = null; pendingMarker = null;
   $('btn-add-point').classList.remove('active');
   document.body.style.cursor = 'default';
+
+  // Баллы за добавление места
+  const reward = status === 'approved' ? 20 : 10;
+  points += reward;
+  if (sbEnabled() && currentUser) {
+    const { error: pointsErr } = await supabaseClient.from('profiles').update({ points }).eq('id', currentUser.id);
+    if (pointsErr) console.error('points update', pointsErr);
+  }
+
   renderPlacemarks();
   updateUI();
-  showToast(status === 'approved' ? 'Место добавлено' : 'Точка отправлена на модерацию!');
+  showToast(status === 'approved' ? `Место добавлено! +${reward} баллов` : `Точка отправлена на модерацию! +${reward} баллов`);
 });
 
 // ===== ЗАКРЫТИЕ МОДАЛОК =====
@@ -1743,16 +1759,43 @@ on('newsletter-form', 'submit', e => { e.preventDefault(); const email = $('news
 const yearEl = $('footer-year'); if (yearEl) yearEl.textContent = new Date().getFullYear();
 
 // ===== АВТОВХОД =====
+function hideBootOverlay() {
+  const o = $('boot-overlay');
+  if (o) o.classList.add('hidden');
+}
+
 window.addEventListener('DOMContentLoaded', async () => {
-  if (!sbEnabled()) { showScreen('landing'); console.warn('Supabase не настроен. Укажи SUPABASE_URL и SUPABASE_ANON_KEY в index.html'); return; }
-  const { data: { session } } = await supabaseClient.auth.getSession();
-  if (session?.user) { await afterAuth(); return; }
-  showScreen('landing');
+  try {
+    if (!sbEnabled()) {
+      showScreen('landing');
+      console.warn('Supabase не настроен. Укажи SUPABASE_URL и SUPABASE_ANON_KEY в index.html');
+      return;
+    }
+    const { data: { session } } = await supabaseClient.auth.getSession();
+    if (session?.user) {
+      await afterAuth();
+      return;
+    }
+    showScreen('landing');
+  } catch (e) {
+    console.error('Boot error', e);
+    showScreen('landing');
+  } finally {
+    hideBootOverlay();
+  }
 });
 
 if (sbEnabled()) {
-  supabaseClient.auth.onAuthStateChange(async (_event, session) => {
-    if (session?.user && !currentUser) await afterAuth();
+  supabaseClient.auth.onAuthStateChange(async (event, session) => {
+    if (session?.user && !currentUser) {
+      await afterAuth();
+      hideBootOverlay();
+    }
+    if (!session?.user && event === 'SIGNED_OUT') {
+      currentUser = null;
+      showScreen('landing');
+      hideBootOverlay();
+    }
   });
 }
 </script>
